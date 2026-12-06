@@ -118,11 +118,21 @@ namespace HelloServer
             roomCode = code;
             nickName = who;
             playerColor = color;
+            serverCloseTime = -1f;
 
             RunAsync().Forget();
         }
         
         public bool IsBusy { get; private set; }
+
+        // ── 서버 입장 대기·종료 예고 ──
+        // 서버 동시 접속이 꽉 차서 기다리는 순번. 0이면 기다리는 중이 아니다. 메인 메뉴가 그린다.
+        public int QueuePosition { get; private set; }
+        // 서버가 꺼지는 시각(Time.realtimeSinceStartup 기준). 예고를 받기 전에는 -1.
+        private float serverCloseTime = -1f;
+        // 서버가 꺼질 때까지 남은 초. 예고를 받기 전에는 -1.
+        public float SecondsUntilServerClose =>
+            serverCloseTime < 0f ? -1f : Mathf.Max(0f, serverCloseTime - Time.realtimeSinceStartup);
 
         // 서버가 다듬어 알려 준 방 코드. abcd 로 쳐도 ABCD 가 옴.
         public string RoomCode { get; private set; }
@@ -173,9 +183,19 @@ namespace HelloServer
                 }
 
                 Debug.Log($"[방] {full} 에 접속.  : {nickName}");
-                await SceneManager.LoadSceneAsync(1).ToUniTask(cancellationToken: token);
                 // 첫 마디는 반드시 hello 다. 서버가 이걸 받아야 번호를 줌.
+                // 서버가 꽉 찼으면 자리가 날 때까지 hello는 서버에 쌓여 있다.
                 await SendAsync(new HelloMessage { NickName = nickName, R = playerColor.r, G = playerColor.g, B = playerColor.b });
+                // 대기열에 섰으면 메인 메뉴에서 기다린다. welcome을 받아야 게임 씬으로 간다.
+                string welcomeJson = await WaitForWelcomeAsync(token);
+                if (welcomeJson == null) return;
+
+                await SceneManager.LoadSceneAsync(1).ToUniTask(cancellationToken: token);
+                // 게임 씬 오브젝트의 Start가 끝난 뒤에 welcome을 처리한다.
+                // 바로 처리하면 OnWelcome의 StartTutorial 뒤에 TutorialManager.Start가 튜토리얼 화면을 다시 끈다.
+                // 다음 프레임의 LastUpdate는 그 프레임 Update 단계의 Start 호출보다 늦다.
+                await UniTask.NextFrame(PlayerLoopTiming.LastUpdate, token);
+                Handle(welcomeJson);
                 // 보내기는 따로 돈다. 듣는 동안에도 계속 보내야함.
                 sendLoop = SendLoop(token);
                 await ReceiveLoopAsync(token);
@@ -197,6 +217,7 @@ namespace HelloServer
 
                 ClearInfo();
                 Me = null;
+                QueuePosition = 0;
                 IsBusy = false;
 
                 if (destroyCancellationToken.IsCancellationRequested == false &&
@@ -208,6 +229,31 @@ namespace HelloServer
         }
 
         #region 듣기
+
+        // welcome이 올 때까지 듣는다. 그 전에 오는 것은 대기 순번(queued)과 종료 예고(serverClosing)뿐이다.
+        // 서버가 들이지 않고 닫으면(종료 중·방 정원 초과) null.
+        private async UniTask<string> WaitForWelcomeAsync(CancellationToken token)
+        {
+            while (true)
+            {
+                string json = await socket.ReceiveTextAsync(token).AsUniTask();
+                if (json == null)
+                {
+                    Debug.LogWarning($"[방] 서버가 입장 전에 연결을 닫았다 : {socket.CloseStatusDescription}");
+                    return null;
+                }
+
+                await UniTask.Yield(PlayerLoopTiming.Update, token);
+                string type = JsonConvert.DeserializeObject<TypeOnly>(json).Type;
+                if (type == "welcome")
+                {
+                    QueuePosition = 0;
+                    return json;
+                }
+
+                Handle(json);
+            }
+        }
 
         // 끊길 때까지 계속 듣는다. 끊김은 예외(RunAsync에서 처리) 또는 Close 프레임(null)으로 온다.
         private async UniTask ReceiveLoopAsync(CancellationToken token)
@@ -265,6 +311,8 @@ namespace HelloServer
                 case "inputGroup":
                     OnGuestInputGroup(JsonConvert.DeserializeObject<GuestInputGroupMessage>(json)); break;
                 case "snapshot": OnSnapshot(JsonConvert.DeserializeObject<SnapshotMessage>(json)); break;
+                case "queued": OnQueued(JsonConvert.DeserializeObject<QueuedMessage>(json)); break;
+                case "serverClosing": OnServerClosing(JsonConvert.DeserializeObject<ServerClosingMessage>(json)); break;
                 default: Debug.Log($"[방] 등록되지 않은 종류(type) : {type}"); break;
             }
         }
@@ -363,6 +411,19 @@ namespace HelloServer
             respawnRequestingPlayerIds.Clear();
 
             localPlayer = null;
+        }
+
+        private void OnQueued(QueuedMessage message)
+        {
+            QueuePosition = message.Position;
+            Debug.Log($"[방] 서버가 꽉 차서 기다린다. 대기 {message.Position}번");
+        }
+
+        // 남은 시간이 0이 되면 서버가 연결을 끊고, RunAsync가 메인 메뉴로 보낸다.
+        private void OnServerClosing(ServerClosingMessage message)
+        {
+            serverCloseTime = Time.realtimeSinceStartup + message.SecondsLeft;
+            Debug.LogWarning($"[방] 서버 종료 예고. {message.SecondsLeft}초 뒤 꺼진다");
         }
 
         private void OnWelcome(WelcomeMessage message)
