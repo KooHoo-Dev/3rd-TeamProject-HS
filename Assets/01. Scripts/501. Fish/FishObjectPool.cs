@@ -62,6 +62,12 @@ namespace WeGotOne
                 return;
             }
 
+            if (activeFish.Remove(fish) == false)
+            {
+                Debug.LogWarning($"[ItemObjectPool] 활성 풀에 없는 Fish를 반환할 수 없습니다: {fish.name}");
+                return;
+            }
+
             fish.SetIsPickUp(false);
             fish.DeactivateFromSnapshot();
 
@@ -69,8 +75,6 @@ namespace WeGotOne
             {
                 worldItemRegistry.UnregisterDynamic(fish.WorldItemId, out _);
             }
-
-            activeFish.Remove(fish);
 
             if (inactiveFishByItemId.TryGetValue(fish.ItemId, out Queue<WorldItem> inactiveFish) == false)
             {

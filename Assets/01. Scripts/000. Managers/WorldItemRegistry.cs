@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -8,12 +7,10 @@ namespace WeGotOne
     {
         private const string PlankGroupName = "Plank Group";
 
-        private readonly Dictionary<int, WorldItem> worldItems = new();
-        private readonly HashSet<int> fixedWorldItemIds = new();
-        private int nextDynamicWorldItemId;
+        private readonly WorldItemIdPolicy<WorldItem> idPolicy = new WorldItemIdPolicy<WorldItem>();
 
-        public IReadOnlyDictionary<int, WorldItem> WorldItems => worldItems;
-        public IEnumerable<int> FixedWorldItemIds => fixedWorldItemIds;
+        public IReadOnlyDictionary<int, WorldItem> WorldItems => idPolicy.WorldItems;
+        public IEnumerable<int> FixedWorldItemIds => idPolicy.FixedWorldItemIds;
 
         protected override void Awake()
         {
@@ -23,47 +20,46 @@ namespace WeGotOne
 
         public bool TryGetWorldItem(int worldItemId, out WorldItem worldItem)
         {
-            return worldItems.TryGetValue(worldItemId, out worldItem);
+            return idPolicy.TryGetWorldItem(worldItemId, out worldItem);
         }
 
         public bool IsFixedWorldItem(int worldItemId)
         {
-            return fixedWorldItemIds.Contains(worldItemId);
+            return idPolicy.IsFixedWorldItem(worldItemId);
         }
 
         public bool RegisterNewDynamic(WorldItem worldItem, out int worldItemId)
         {
-            while (worldItems.ContainsKey(nextDynamicWorldItemId))
-            {
-                nextDynamicWorldItemId++;
-            }
+            if (idPolicy.RegisterNewDynamic(worldItem, out worldItemId) == false)
+                return false;
 
-            worldItemId = nextDynamicWorldItemId;
-            return RegisterDynamic(worldItem, worldItemId);
+            worldItem.AssignWorldItemId(worldItemId);
+            return true;
         }
 
         public bool RegisterDynamic(WorldItem worldItem, int worldItemId)
         {
-            if (worldItems.TryGetValue(worldItemId, out WorldItem existing) && existing != worldItem)
+            if (idPolicy.IsFixedWorldItem(worldItemId))
+            {
+                Debug.LogError($"[WorldItemRegistry] 고정 WorldItemId를 동적으로 등록할 수 없습니다: {worldItemId}");
+                return false;
+            }
+
+            if (idPolicy.RegisterDynamic(worldItem, worldItemId) == false)
             {
                 Debug.LogError($"[WorldItemRegistry] WorldItemId가 이미 등록되어 있습니다: {worldItemId}");
                 return false;
             }
 
-            worldItems[worldItemId] = worldItem;
             worldItem.AssignWorldItemId(worldItemId);
-            nextDynamicWorldItemId = Mathf.Max(nextDynamicWorldItemId, worldItemId + 1);
             return true;
         }
 
         public bool UnregisterDynamic(int worldItemId, out WorldItem worldItem)
         {
-            worldItem = null;
-
-            if (worldItems.TryGetValue(worldItemId, out worldItem) == false)
+            if (idPolicy.UnregisterDynamic(worldItemId, out worldItem) == false)
                 return false;
 
-            worldItems.Remove(worldItemId);
             worldItem.AssignWorldItemId(-1);
             return true;
         }
@@ -79,7 +75,7 @@ namespace WeGotOne
 
             int nextFixedWorldItemId = 0;
             RegisterFixedPlanksRecursively(plankGroup.transform, ref nextFixedWorldItemId);
-            nextDynamicWorldItemId = nextFixedWorldItemId;
+            idPolicy.CompleteFixedRegistration(nextFixedWorldItemId);
         }
 
         private void RegisterFixedPlanksRecursively(Transform parent, ref int nextFixedWorldItemId)
@@ -90,8 +86,7 @@ namespace WeGotOne
                 if (child.TryGetComponent<Plank>(out _) && child.TryGetComponent(out WorldItem worldItem))
                 {
                     int worldItemId = nextFixedWorldItemId++;
-                    worldItems.Add(worldItemId, worldItem);
-                    fixedWorldItemIds.Add(worldItemId);
+                    idPolicy.RegisterFixed(worldItem, worldItemId);
                     worldItem.AssignWorldItemId(worldItemId);
                 }
                 else if (child.TryGetComponent<Plank>(out _))
