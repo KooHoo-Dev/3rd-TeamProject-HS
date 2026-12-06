@@ -2529,10 +2529,6 @@ PrefabInstance:
       propertyPath: m_Name
       value: RoomClient
       objectReference: {fileID: 0}
-    - target: {fileID: 6646491063213981602, guid: 1179272e8db082246a799a863e2d4027, type: 3}
-      propertyPath: m_Enabled
-      value: 0
-      objectReference: {fileID: 0}
     - target: {fileID: 7758014116864251977, guid: 1179272e8db082246a799a863e2d4027, type: 3}
       propertyPath: m_LocalPosition.x
       value: 0
@@ -2573,14 +2569,6 @@ PrefabInstance:
       propertyPath: m_LocalEulerAnglesHint.z
       value: 0
       objectReference: {fileID: 0}
-    - target: {fileID: 8266702139256692037, guid: 1179272e8db082246a799a863e2d4027, type: 3}
-      propertyPath: roomCode
-      value: 12356423123
-      objectReference: {fileID: 0}
-    - target: {fileID: 8266702139256692037, guid: 1179272e8db082246a799a863e2d4027, type: 3}
-      propertyPath: remotePrefab
-      value: 
-      objectReference: {fileID: 4725110930171532697, guid: df2d511637c3aa44bb348d6b1ae70706, type: 3}
     m_RemovedComponents: []
     m_RemovedGameObjects: []
     m_AddedGameObjects: []
@@ -4949,6 +4937,7 @@ MonoBehaviour:
   optionCanvas: {fileID: 600881325}
   mainButton: {fileID: 1777287251}
   respawnButton: {fileID: 0}
+  RespawnRequest: 0
 --- !u!114 &1931068896
 MonoBehaviour:
   m_ObjectHideFlags: 0
