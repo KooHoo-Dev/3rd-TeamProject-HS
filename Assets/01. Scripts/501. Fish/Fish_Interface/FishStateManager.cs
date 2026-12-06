@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using HelloServer;
 using UnityEngine;
 using Random = UnityEngine.Random;
 
@@ -139,8 +140,17 @@ namespace WeGotOne.Fish_Interface
             StartPosY = transform.position.y;
         }
 
+        // 게스트는 물고기 상태를 스스로 정하지 않는다. 호스트 스냅샷의 상태 이름으로 연출만 맞춘다(ApplyRemoteState).
+        // 게스트가 따로 돌리면 놓았을 때 기절/도망을 게스트 쪽 저항도로 정해 호스트와 어긋난다.
+        private bool CanRunLocalGameLogic =>
+            RoomClient.IsInitialized == false ||
+            RoomClient.Instance.Me == null ||
+            RoomClient.Instance.Me.IsHost;
+
         private void Update()
         {
+            if (CanRunLocalGameLogic == false) return;
+
             DecreaseFishHunger();
             CurrentState?.Tick();
         }
@@ -160,6 +170,8 @@ namespace WeGotOne.Fish_Interface
 
         private void OnTriggerEnter2D(Collider2D other)
         {
+            if (CanRunLocalGameLogic == false) return;
+
             // 현재 상태 먹이 추적 + other에 물고기 상태머신 잇으면
             if (CurrentState is FishBaitState && other.TryGetComponent(out FishStateManager fishState))
             {
@@ -216,6 +228,8 @@ namespace WeGotOne.Fish_Interface
 
         public void OnGrabbed(HandControllerV2 hand) // 시그니처 수정
         {
+            if (CanRunLocalGameLogic == false) return;
+
             if (hand != null)
             {
                 grabbingHands.Add(hand); // 추가: 잡은 손 등록
@@ -239,6 +253,8 @@ namespace WeGotOne.Fish_Interface
 
         public void OnReleased(HandControllerV2 hand) // 시그니처 수정
         {
+            if (CanRunLocalGameLogic == false) return;
+
             if (hand != null)
             {
                 grabbingHands.Remove(hand); // 추가: 놓은 손 제거
@@ -270,6 +286,8 @@ namespace WeGotOne.Fish_Interface
 
         public void OnMissed()
         {
+            if (CanRunLocalGameLogic == false) return;
+
             if (CurrentState is FishIdleState)
             {
                 TransitionTo(new FishRunawayState());
@@ -295,6 +313,8 @@ namespace WeGotOne.Fish_Interface
 
         public void OnPlayerCaught(Transform playerTransform)
         {
+            if (CanRunLocalGameLogic == false) return;
+
             // 이미 납치 중이 아닐 때만 실행
             if (!(CurrentState is AbductionState))
             {
@@ -335,6 +355,58 @@ namespace WeGotOne.Fish_Interface
             confusedParticle.gameObject.SetActive(false);
         }
 
+        // 도망 연출. 호스트 상태 클래스와 게스트 스냅샷 반영이 같이 쓴다.
+        public void SetRunawayVisual(bool isOn)
+        {
+            if (RunawayParticle)
+                RunawayParticle.SetActive(isOn);
+            if (Animator)
+                Animator.speed = isOn ? 20 : 1;
+        }
+
+        // 게스트: 호스트 스냅샷의 상태 이름이 바뀌었을 때 호스트와 같은 연출로 맞춘다.
+        // playEnterSound가 false면(막 나타난 물고기·중간 입장) 진입 순간 소리는 내지 않는다.
+        public void ApplyRemoteState(string stateName, bool playEnterSound)
+        {
+            SetRunawayVisual(stateName == "Runaway");
+
+            if (stateName == "Exhausted")
+            {
+                PlayConfusedParticle();
+                if (playEnterSound)
+                    AudioManager.Instance.PlaySfx(AudioManager.Sfx.Confused);
+            }
+            else
+            {
+                StopConfusedParticle();
+            }
+        }
+
         # endregion
+
+        #region 지형 충돌 연출
+
+        // 지형에 부딪힌 순간. 호스트가 부르면 게스트에게도 같은 연출을 보내고,
+        // 게스트가 그 이벤트로 부르면 SendEvent가 무시하므로 다시 보내지 않는다.
+        // withParticle: 잡힌 물고기 충돌은 파티클+소리, 상어 돌진 충돌은 소리만(지금 호스트 연출 그대로).
+        public void PlaySmashEffect(float sfxPitch, bool withParticle)
+        {
+            if (withParticle && HitParticle)
+                HitParticle.Play();
+            if (AudioManager.Instance.sfxClips[(int)AudioManager.Sfx.FishTerrainSmashed])
+                AudioManager.Instance.PlaySfx(AudioManager.Sfx.FishTerrainSmashed, sfxPitch);
+
+            if (RoomClient.IsInitialized)
+            {
+                RoomClient.Instance.SendEvent(new GameEvent
+                {
+                    Kind = withParticle ? "fishSmashed" : "fishSmashSound",
+                    WorldItemId = WorldItem.WorldItemId,
+                    Pitch = sfxPitch,
+                });
+            }
+        }
+
+        #endregion
     }
 }

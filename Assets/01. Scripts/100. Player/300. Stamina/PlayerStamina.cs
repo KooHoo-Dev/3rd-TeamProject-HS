@@ -375,7 +375,7 @@ namespace WeGotOne
             OnPlayerStarveStateChanged?.Invoke(isStarved);
         }
 
-        public void ApplySnapshot(float snapshotCurrentStamina, bool respawnRequest)
+        public void ApplySnapshot(float snapshotCurrentStamina)
         {
             // 호스트가 설정한 최대치 초과 디버그 스태미나도 그대로 동기화
             currentStamina = Mathf.Max(
@@ -383,9 +383,6 @@ namespace WeGotOne
                 0f
             );
             
-            if (respawnRequest)
-                playerController.StartRespawn();
-
             UpdateStamina();
         }
 

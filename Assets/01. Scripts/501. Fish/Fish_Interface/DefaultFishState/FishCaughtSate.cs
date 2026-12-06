@@ -72,10 +72,7 @@ namespace WeGotOne.Fish_Interface
         {
             if (owner == null) return;
 
-            if(owner.HitParticle)
-                owner.HitParticle.Play();
-            if(AudioManager.Instance.sfxClips[(int)AudioManager.Sfx.FishTerrainSmashed])
-                AudioManager.Instance.PlaySfx(AudioManager.Sfx.FishTerrainSmashed, sfxPitch);
+            owner.PlaySmashEffect(sfxPitch, withParticle: true);
             float damageToResistance = impactStrength * collisionRatio;
             owner.DecreaseResistance(damageToResistance);
             Debug.Log($"지형 충돌! 저항도 {owner.name} :{damageToResistance:F1} 감소.");

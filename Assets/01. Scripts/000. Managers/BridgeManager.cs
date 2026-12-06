@@ -113,6 +113,7 @@ namespace WeGotOne
                 if (InventoryItemDB.Instance.Add(item.ItemId, 1))
                 {
                     AudioManager.Instance.PlaySfx(AudioManager.Sfx.GetItem);
+                    RoomClient.Instance.SendEvent(new GameEvent { Kind = "itemPickedUp", ItemId = item.ItemId });
                     holder.OnPickup();
                 }
             }

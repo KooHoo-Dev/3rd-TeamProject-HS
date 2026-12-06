@@ -26,10 +26,7 @@ namespace WeGotOne.Fish_Interface
             runawayDirection = Random.insideUnitCircle.normalized;
             runawayTimer = 0;
             
-            if (owner.RunawayParticle)
-                owner.RunawayParticle.SetActive(true);
-            if (owner.Animator)
-                owner.Animator.speed = 20;
+            owner.SetRunawayVisual(true);
         }
 
         public void Tick()
@@ -43,10 +40,7 @@ namespace WeGotOne.Fish_Interface
 
             if (runawayTimer >= runawayDuration)
             {
-                if (owner.RunawayParticle)
-                    owner.RunawayParticle.SetActive(false);
-                if (owner.Animator)
-                    owner.Animator.speed = 1;
+                owner.SetRunawayVisual(false);
                 owner.ChangeState(new FishIdleState());
             }
         }
@@ -55,10 +49,7 @@ namespace WeGotOne.Fish_Interface
         {
             if (owner != null && owner.FishMovement != null)
             {
-                if (owner.RunawayParticle)
-                    owner.RunawayParticle.SetActive(false);
-                if (owner.Animator)
-                    owner.Animator.speed = 1;
+                owner.SetRunawayVisual(false);
                 owner.FishMovement.StopMove();
             }
         }
