@@ -34,10 +34,19 @@ namespace WeGotOne
         private void Update()
         {
             bool canJoin = !RoomClient.Instance.IsBusy;
+            bool isWaitingInQueue = RoomClient.Instance.QueuePosition > 0;
 
             joinButton.interactable = canJoin;
 
-            joinButtonText.text = canJoin ? "들어가기" : "들어가는 중…";
+            if (isWaitingInQueue)
+            {
+                // 서버 동시 접속이 꽉 차서 자리가 나기를 기다리는 중
+                joinButtonText.text = $"대기 {RoomClient.Instance.QueuePosition}번째…";
+            }
+            else
+            {
+                joinButtonText.text = canJoin ? "들어가기" : "들어가는 중…";
+            }
         }
         
         public void JoinRoom()

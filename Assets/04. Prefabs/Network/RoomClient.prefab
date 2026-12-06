@@ -46,9 +46,9 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 810bdfb19dcb94b4186121c042588960, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::HelloServer.RoomClient
-  url: ws://34.50.63.204:5004/room
+  url: ws://13.124.81.31:5000/room
   nickName: Host
-  roomCode: 1234
+  roomCode: 12356423123
   playerColor: {r: 1, g: 1, b: 1, a: 1}
   remotePrefab: {fileID: 4725110930171532697, guid: df2d511637c3aa44bb348d6b1ae70706, type: 3}
   sendPerSecond: 20

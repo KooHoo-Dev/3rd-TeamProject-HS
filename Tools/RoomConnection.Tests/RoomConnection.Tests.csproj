@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <NewtonsoftJsonPath Condition="'$(NewtonsoftJsonPath)' == ''">../../Library/PackageCache/com.unity.nuget.newtonsoft-json@4dfd81071c64/Runtime/Newtonsoft.Json.dll</NewtonsoftJsonPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Compile Include="Program.cs" />
+    <Compile Include="../../Assets/01. Scripts/1100. Server/RoomSocketExtensions.cs" Link="RoomSocketExtensions.cs" />
+    <Compile Include="../../Assets/01. Scripts/1100. Server/Protocol.cs" Link="Protocol.cs" />
+    <Reference Include="Newtonsoft.Json">
+      <HintPath>$(NewtonsoftJsonPath)</HintPath>
+    </Reference>
+  </ItemGroup>
+</Project>

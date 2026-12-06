@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Net.WebSockets;
-using System.Text;
 using System.Threading;
 using UnityEngine;
 using UnityEngine.Networking;
@@ -71,6 +70,11 @@ namespace HelloServer
         public SnapshotMessage SnapshotMessage { get; private set; }
 
         private ClientWebSocket socket;
+        // 연결 하나에 토큰 하나. 연결이 끝나면 취소해 그 연결의 SendLoop를 끝낸다.
+        // destroyCancellationToken만 쓰면 DontDestroyOnLoad라 나가도 취소되지 않아 재입장 때 SendLoop가 겹친다.
+        private CancellationTokenSource connectionCancellation;
+        // 한 소켓에 동시에 두 번 보내면 안 된다. SendLoop와 따로 보내는 것(종료 통보·채팅 등)도 이 lock을 쓴다.
+        private readonly SemaphoreSlim sendLock = new SemaphoreSlim(1, 1);
 
         // 남들. 번호로 찾는다.
         // private readonly Dictionary<string, RemotePlayer> remotes = new Dictionary<string, RemotePlayer>();
@@ -87,8 +91,6 @@ namespace HelloServer
         // 채팅 정보 필드 폐기
         // private const int ChatKeep = 12;
 
-        // 한 소켓에 동시에 두 번 보내면 안 된다.
-        private readonly SemaphoreSlim sendLock = new SemaphoreSlim(1, 1);
         private WorldItemSnapshotSynchronizer worldItemSynchronizer;
 
         #region unity method
@@ -102,6 +104,7 @@ namespace HelloServer
 
         protected override void OnDestroy()
         {
+            connectionCancellation?.Cancel();
             socket?.Dispose();
             base.OnDestroy();
         }
@@ -115,11 +118,21 @@ namespace HelloServer
             roomCode = code;
             nickName = who;
             playerColor = color;
+            serverCloseTime = -1f;
 
             RunAsync().Forget();
         }
         
         public bool IsBusy { get; private set; }
+
+        // ── 서버 입장 대기·종료 예고 ──
+        // 서버 동시 접속이 꽉 차서 기다리는 순번. 0이면 기다리는 중이 아니다. 메인 메뉴가 그린다.
+        public int QueuePosition { get; private set; }
+        // 서버가 꺼지는 시각(Time.realtimeSinceStartup 기준). 예고를 받기 전에는 -1.
+        private float serverCloseTime = -1f;
+        // 서버가 꺼질 때까지 남은 초. 예고를 받기 전에는 -1.
+        public float SecondsUntilServerClose =>
+            serverCloseTime < 0f ? -1f : Mathf.Max(0f, serverCloseTime - Time.realtimeSinceStartup);
 
         // 서버가 다듬어 알려 준 방 코드. abcd 로 쳐도 ABCD 가 옴.
         public string RoomCode { get; private set; }
@@ -145,115 +158,142 @@ namespace HelloServer
         }
 
         // 접속하고, 이름을 알리고, 끊길 때까지 듣는다.
+        // 어느 쪽이 먼저 끊든 연결 종료는 수신 루프가 알아채고, 정리는 아래 finally 한 곳에서 한다.
         private async UniTaskVoid RunAsync()
         {
             IsBusy = true;
-
             socket = new ClientWebSocket();
+            connectionCancellation = CancellationTokenSource.CreateLinkedTokenSource(destroyCancellationToken);
+            CancellationToken token = connectionCancellation.Token;
+            UniTask sendLoop = UniTask.CompletedTask;
 
             // 방 코드는 주소에 실어 보낸다.  ws://localhost:5000/room?code=ABCD
             string full = $"{url}?code={UnityWebRequest.EscapeURL(roomCode)}";
-            
             try
             {
-                // socket을 통해 해당 주소로 접속한다. UnitTask를 사용한다
-                await socket.ConnectAsync(new Uri(full), destroyCancellationToken).AsUniTask();
-            }
-            catch (Exception e)
-            {
-                // 서버가 안 켜져 있는 것은 오류가 아니라 흔한 일이다. 수업 중에 반드시 일어난다.
-                Debug.LogWarning($"[방] 접속하지 못했다. 서버가 켜져 있는지, 방 코드가 맞는지 확인 : {e.Message}");
-
-                IsBusy = false;
-                return;
-            }
-
-            Debug.Log($"[방] {full} 에 접속.  : {nickName}");
-            await SceneManager.LoadSceneAsync(1).ToUniTask();
-            // 첫 마디는 반드시 hello 다. 서버가 이걸 받아야 번호를 줌.
-            await SendAsync(new HelloMessage { NickName = nickName , R = playerColor.r, G = playerColor.g, B = playerColor.b});
-            // 보내기는 따로 돈다. 듣는 동안에도 계속 보내야함.
-            SendLoop().Forget();
-            await ReceiveLoopAsync();
-
-            // 여기까지 오면 끊긴 것.
-            IsBusy = false;
-            Me = null;
-        }
-        
-        #region 듣기
-
-        // 끊길 때까지 계속 듣는다.
-        private async UniTask ReceiveLoopAsync()
-        {
-            byte[] buffer = new byte[4096];
-            StringBuilder builder = new StringBuilder();
-
-            while (socket.State == WebSocketState.Open)
-            {
-                WebSocketReceiveResult result;
-
                 try
                 {
-                    // .AsUniTask() 를 붙이는 이유
-                    // : 이 await 뒤에서 유니티 오브젝트를 만진다.
-                    //  붙여 두면 본 스레드로 돌아와서 이어진다. 안 붙이면 다른 스레드일 수 있고,
-                    //  거기서 transform 을 만지는 순간 유니티가 예외를 던진다.
-                    result = await socket
-                        .ReceiveAsync(new ArraySegment<byte>(buffer), destroyCancellationToken)
-                        .AsUniTask();
-                    // 호스트가 게스트 입력 받아오거나
-                    // 게스트가 호스트 스냅샷 받아오거나
-                    // 하는 시점을 Update 이전으로 고정
-                    await UniTask.Yield(PlayerLoopTiming.Update);
+                    await socket.ConnectAsync(new Uri(full), token).AsUniTask();
                 }
-                catch (OperationCanceledException)
+                catch (WebSocketException e)
                 {
-                    // 이 오브젝트가 사라졌다
+                    // 서버가 안 켜져 있는 것은 오류가 아니라 흔한 일이다.
+                    Debug.LogWarning($"[방] 접속하지 못했다. 서버가 켜져 있는지, 방 코드가 맞는지 확인 : {e.Message}");
                     return;
                 }
-                catch (WebSocketException)
+
+                Debug.Log($"[방] {full} 에 접속.  : {nickName}");
+                // 첫 마디는 반드시 hello 다. 서버가 이걸 받아야 번호를 줌.
+                // 서버가 꽉 찼으면 자리가 날 때까지 hello는 서버에 쌓여 있다.
+                await SendAsync(new HelloMessage { NickName = nickName, R = playerColor.r, G = playerColor.g, B = playerColor.b });
+                // 대기열에 섰으면 메인 메뉴에서 기다린다. welcome을 받아야 게임 씬으로 간다.
+                string welcomeJson = await WaitForWelcomeAsync(token);
+                if (welcomeJson == null) return;
+
+                await SceneManager.LoadSceneAsync(1).ToUniTask(cancellationToken: token);
+                // 게임 씬 오브젝트의 Start가 끝난 뒤에 welcome을 처리한다.
+                // 바로 처리하면 OnWelcome의 StartTutorial 뒤에 TutorialManager.Start가 튜토리얼 화면을 다시 끈다.
+                // 다음 프레임의 LastUpdate는 그 프레임 Update 단계의 Start 호출보다 늦다.
+                await UniTask.NextFrame(PlayerLoopTiming.LastUpdate, token);
+                Handle(welcomeJson);
+                // 보내기는 따로 돈다. 듣는 동안에도 계속 보내야함.
+                sendLoop = SendLoop(token);
+                await ReceiveLoopAsync(token);
+            }
+            catch (Exception e) when (e is OperationCanceledException || e is ObjectDisposedException || e is WebSocketException)
+            {
+                // QuitGame의 Dispose, 앱 종료, 서버 쪽 끊김(Abort·TCP 끊김)이 모두 여기로 온다.
+                Debug.Log($"[방] 연결 종료 : {e.GetType().Name}");
+            }
+            finally
+            {
+                // 1. 이 연결의 SendLoop를 끝낸다.  2. 소켓 정리.  3. 상태 정리.  4. 메인 메뉴로.
+                connectionCancellation.Cancel();
+                socket.Dispose();
+                await sendLoop;
+                connectionCancellation.Dispose();
+                connectionCancellation = null;
+                socket = null;
+
+                ClearInfo();
+                Me = null;
+                QueuePosition = 0;
+                IsBusy = false;
+
+                if (destroyCancellationToken.IsCancellationRequested == false &&
+                    SceneManager.GetActiveScene().buildIndex != 0)
                 {
-                    Debug.LogWarning("[방] 연결이 끊겼다");
-                    // 나가기 메시지를 받지 못했는데 먼저 예외처리되면 OnLeave 실행해주기
-                    // OnLeave(new LeaveMessage { Id = Me.Id });
                     SceneManager.LoadScene(0);
-                    return;
                 }
+            }
+        }
 
-                if (result.MessageType == WebSocketMessageType.Close)
+        #region 듣기
+
+        // welcome이 올 때까지 듣는다. 그 전에 오는 것은 대기 순번(queued)과 종료 예고(serverClosing)뿐이다.
+        // 서버가 들이지 않고 닫으면(종료 중·방 정원 초과) null.
+        private async UniTask<string> WaitForWelcomeAsync(CancellationToken token)
+        {
+            while (true)
+            {
+                string json = await socket.ReceiveTextAsync(token).AsUniTask();
+                if (json == null)
                 {
-                    socket.Dispose();
-                    return;
+                    Debug.LogWarning($"[방] 서버가 입장 전에 연결을 닫았다 : {socket.CloseStatusDescription}");
+                    return null;
                 }
 
-                builder.Append(Encoding.UTF8.GetString(buffer, 0, result.Count));
-
-                // 긴 글자는 여러 조각으로 나뉘어 온다. 끝 조각이 올 때까지 이어 붙인다.
-                if (result.EndOfMessage == false) continue;
-
-                string json = builder.ToString();
-                builder.Clear();
+                await UniTask.Yield(PlayerLoopTiming.Update, token);
+                string type = JsonConvert.DeserializeObject<TypeOnly>(json).Type;
+                if (type == "welcome")
+                {
+                    QueuePosition = 0;
+                    return json;
+                }
 
                 Handle(json);
             }
         }
 
+        // 끊길 때까지 계속 듣는다. 끊김은 예외(RunAsync에서 처리) 또는 Close 프레임(null)으로 온다.
+        private async UniTask ReceiveLoopAsync(CancellationToken token)
+        {
+            while (true)
+            {
+                string json = await socket.ReceiveTextAsync(token).AsUniTask();
+                if (json == null)
+                {
+                    Debug.Log("[방] 서버가 연결을 닫았다");
+                    return;
+                }
+
+                // 호스트가 게스트 입력 받아오거나, 게스트가 호스트 스냅샷 받아오는 시점을 Update 이전으로 고정.
+                // 본 스레드로 돌아온 뒤 유니티 오브젝트를 만진다.
+                await UniTask.Yield(PlayerLoopTiming.Update, token);
+                Handle(json);
+            }
+        }
+
+        // 클라이언트 쪽 퇴장 통보. Close 프레임을 보내고 소켓을 닫아 수신 루프를 끝낸다.
+        // 상태 정리와 씬 이동은 RunAsync의 finally가 한다.
         public async UniTask QuitGame()
         {
-            if (socket == null)
-            {
-                return;
-            }
-            
-            if (socket.State == WebSocketState.Open)
-            {
-                await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "Leave Room", CancellationToken.None);
-                socket.Dispose();
-            }
+            ClientWebSocket currentSocket = socket;
+            if (currentSocket == null) return;
 
-            ClearInfo();
-            IsBusy = false;
+            try
+            {
+                await currentSocket.CloseRoomAsync(sendLock, destroyCancellationToken).AsUniTask();
+            }
+            catch (Exception e) when (e is WebSocketException || e is ObjectDisposedException || e is OperationCanceledException)
+            {
+                // 이미 끊긴 연결이다.
+            }
+            finally
+            {
+                // 서버 응답을 기다리지 않고 수신 루프를 바로 끝낸다.
+                currentSocket.Dispose();
+            }
         }
 
         // 받은 글자 하나를 종류에 따라 나눠 준다.
@@ -271,6 +311,8 @@ namespace HelloServer
                 case "inputGroup":
                     OnGuestInputGroup(JsonConvert.DeserializeObject<GuestInputGroupMessage>(json)); break;
                 case "snapshot": OnSnapshot(JsonConvert.DeserializeObject<SnapshotMessage>(json)); break;
+                case "queued": OnQueued(JsonConvert.DeserializeObject<QueuedMessage>(json)); break;
+                case "serverClosing": OnServerClosing(JsonConvert.DeserializeObject<ServerClosingMessage>(json)); break;
                 default: Debug.Log($"[방] 등록되지 않은 종류(type) : {type}"); break;
             }
         }
@@ -369,6 +411,19 @@ namespace HelloServer
             respawnRequestingPlayerIds.Clear();
 
             localPlayer = null;
+        }
+
+        private void OnQueued(QueuedMessage message)
+        {
+            QueuePosition = message.Position;
+            Debug.Log($"[방] 서버가 꽉 차서 기다린다. 대기 {message.Position}번");
+        }
+
+        // 남은 시간이 0이 되면 서버가 연결을 끊고, RunAsync가 메인 메뉴로 보낸다.
+        private void OnServerClosing(ServerClosingMessage message)
+        {
+            serverCloseTime = Time.realtimeSinceStartup + message.SecondsLeft;
+            Debug.LogWarning($"[방] 서버 종료 예고. {message.SecondsLeft}초 뒤 꺼진다");
         }
 
         private void OnWelcome(WelcomeMessage message)
@@ -541,25 +596,32 @@ namespace HelloServer
 
         #region 보내기
 
-        private async UniTaskVoid SendLoop()
+        private async UniTask SendLoop(CancellationToken token)
         {
             int delay = (int)(1000f / sendPerSecond);
-            var token = destroyCancellationToken;
-
-            while (token.IsCancellationRequested == false)
+            try
             {
-                // Update, FixedUpdate 이후 (게임 로직 처리 이후) 
-                // 호스트는 스냅샷
-                // 게스트는 게스트 인풋 전송
-                // WhenAll로하면 Delay가 나중에 완료되어서 PostLateUpdate 시점에 실행될거라 보장할 수 없음
-                await UniTask.Delay(delay, cancellationToken: token);
-                await UniTask.Yield(PlayerLoopTiming.LastUpdate);
+                while (true)
+                {
+                    // Update, FixedUpdate 이후 (게임 로직 처리 이후)
+                    // 호스트는 스냅샷, 게스트는 게스트 인풋 전송
+                    // WhenAll로하면 Delay가 나중에 완료되어서 PostLateUpdate 시점에 실행될거라 보장할 수 없음
+                    await UniTask.Delay(delay, cancellationToken: token);
+                    await UniTask.Yield(PlayerLoopTiming.LastUpdate, token);
 
-                // 아직 번호를 못 받았으면 보낼 것이 없다.
-                if (Me == null) continue;
-
-                // 호스트일때는 호스트 스냅샷
-                await SendSnapshotOrInputMessage();
+                    // 아직 번호를 못 받았으면 보낼 것이 없다.
+                    if (Me == null) continue;
+                    await SendSnapshotOrInputMessage();
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // 연결이 끝나 RunAsync가 토큰을 취소했다.
+            }
+            catch (Exception e)
+            {
+                // 게임 상태 계산 오류. 송신만 멈추고 연결 정리는 수신 루프 쪽에 맡긴다.
+                Debug.LogException(e);
             }
         }
 
@@ -676,35 +738,22 @@ namespace HelloServer
             SendAsync(new ChatMessage { Text = text.Trim() }).Forget();
         }
 
-        // 한 마디를 보낸다. 보내는 곳이 둘(SendLoop, Say)이라 lock을 걸어서 한 번에 하나씩 내보낸다.
+        // 모든 송신은 여기 한 곳을 지난다. sendLock을 넘기는 곳도 여기뿐이다.
+        // 송신 실패는 연결 종료 판단이 아니다. 끊김은 수신 루프가 알아채고 RunAsync가 정리한다.
         private async UniTask SendAsync(object message)
         {
-            if (socket == null || socket.State != WebSocketState.Open) return;
+            ClientWebSocket currentSocket = socket;
+            CancellationTokenSource cancellation = connectionCancellation;
+            if (currentSocket == null || cancellation == null) return;
 
-            // JsonUtility => Newtonsfot.Json의 Json Utility로 변경됨.
-            byte[] bytes = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(message));
-            // 아래 라인은 바꾸기 전 코드
-            //byte[] bytes = Encoding.UTF8.GetBytes(JsonUtility.ToJson(message));
-
-            await sendLock.WaitAsync();
-
+            string json = JsonConvert.SerializeObject(message);
             try
             {
-                await socket
-                    .SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, destroyCancellationToken)
-                    .AsUniTask();
+                await currentSocket.SendTextAsync(sendLock, json, cancellation.Token).AsUniTask();
             }
-            catch (OperationCanceledException)
-            {
-                // 이 오브젝트가 사라졌다.
-            }
-            catch (WebSocketException)
+            catch (Exception e) when (e is WebSocketException || e is ObjectDisposedException || e is OperationCanceledException)
             {
                 // 보내는 순간 끊겼다. 듣는 쪽 루프가 알아서 빠져나온다.
-            }
-            finally
-            {
-                sendLock.Release();
             }
         }
 
@@ -794,17 +843,14 @@ namespace HelloServer
 
         private string GetJson(object message)
         {
-            return JsonConvert.SerializeObject(message, Formatting.Indented);       
+            return JsonConvert.SerializeObject(message, Formatting.Indented);
         }
         
         [ContextMenu("Debug Snapshot")]
         private void DebugSnapshot()
         {
             Debug.Log(
-                JsonConvert.SerializeObject(
-                    SnapshotMessage,
-                    Formatting.Indented
-                )
+                JsonConvert.SerializeObject(SnapshotMessage, Formatting.Indented)
             );
         }
 
@@ -812,20 +858,14 @@ namespace HelloServer
         private void DebugInputGroup()
         {
             Debug.Log(
-                JsonConvert.SerializeObject(
-                    GuestInputGroupMessage,
-                    Formatting.Indented
-            ));
+                JsonConvert.SerializeObject(GuestInputGroupMessage, Formatting.Indented));
         }
 
         [ContextMenu("Debug GuestInput")]
         private void DebugGuestInput()
         {
             Debug.Log(
-                JsonConvert.SerializeObject(
-                    GuestInputMessage,
-                    Formatting.Indented
-                )
+                JsonConvert.SerializeObject(GuestInputMessage, Formatting.Indented)
             );       
         }
     }
