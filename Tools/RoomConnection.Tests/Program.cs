@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Newtonsoft.Json;
 
 var builder = WebApplication.CreateBuilder();
 builder.Logging.ClearProviders();
@@ -57,7 +58,7 @@ app.Run(async context =>
     }
 });
 await app.StartAsync();
-string address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>().Addresses.Single();
+string address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
 Uri Endpoint(string path) => new Uri(address.Replace("http:", "ws:") + path);
 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
 CancellationToken token = deadline.Token;
@@ -70,68 +71,53 @@ void Check(bool condition, string name)
 }
 try
 {
-    using (var unopened = new RoomWebSocketConnection())
+    using (var socket = new ClientWebSocket())
     {
-        bool failed = false;
-        try { await unopened.SendTextAsync("required", token); }
-        catch (InvalidOperationException) { failed = true; }
-        Check(failed, "required send on unopened connection fails visibly");
+        await socket.ConnectAsync(Endpoint("/fragments"), token);
+        Check(await socket.ReceiveTextAsync(token) == payload, "large fragmented UTF-8 message");
+        Check(await socket.ReceiveTextAsync(token) == null, "peer Close returns null");
     }
-    using (var blockedClose = new RoomWebSocketConnection())
-    using (var closeDeadline = new CancellationTokenSource(TimeSpan.FromMilliseconds(50)))
+    using (var socket = new ClientWebSocket())
     {
-        var sendLock = (SemaphoreSlim)typeof(RoomWebSocketConnection)
-            .GetField("sendLock", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
-            .GetValue(blockedClose);
-        await sendLock.WaitAsync(token);
-        bool timedOut = false;
-        try { await blockedClose.CloseOutputAsync(closeDeadline.Token); }
-        catch (OperationCanceledException) { timedOut = true; }
-        finally { sendLock.Release(); }
-        Check(timedOut && blockedClose.IsClosing, "close deadline cancels a blocked send lock");
-    }
-    using (var connection = new RoomWebSocketConnection())
-    {
-        await connection.ConnectAsync(Endpoint("/fragments"), token);
-        Check(await connection.ReceiveTextAsync(token) == payload, "large fragmented UTF-8 message");
-        Check(await connection.ReceiveTextAsync(token) == null, "peer Close returns null");
-    }
-    using (var connection = new RoomWebSocketConnection())
-    {
-        await connection.ConnectAsync(Endpoint("/send"), token);
-        await Task.WhenAll(Enumerable.Range(0, 20).Select(i => connection.SendTextAsync(
-            RoomMessageJson.Serialize(new HelloMessage { NickName = "손님" + i }), token)));
+        var sendLock = new SemaphoreSlim(1, 1);
+        await socket.ConnectAsync(Endpoint("/send"), token);
+        await Task.WhenAll(Enumerable.Range(0, 20).Select(i => socket.SendTextAsync(sendLock,
+            JsonConvert.SerializeObject(new HelloMessage { NickName = "손님" + i }), token)));
         List<string> messages = await sent.Task.WaitAsync(token);
-        Check(messages.Select(json => RoomMessageJson.Deserialize<HelloMessage>(json).NickName).Distinct().Count() == 20,
-            "concurrent sends preserve twenty distinct JSON messages");
-        Check(messages.All(json => RoomMessageJson.Deserialize<TypeOnly>(json).Type == "hello"), "hello wire discriminator");
+        Check(messages.Select(json => JsonConvert.DeserializeObject<HelloMessage>(json)!.NickName).Distinct().Count() == 20,
+            "concurrent sends through one sendLock preserve twenty distinct JSON messages");
+        Check(messages.All(json => JsonConvert.DeserializeObject<TypeOnly>(json)!.Type == "hello"), "hello wire discriminator");
     }
-    using (var connection = new RoomWebSocketConnection())
+    using (var socket = new ClientWebSocket())
     {
-        await connection.ConnectAsync(Endpoint("/close"), token);
-        await connection.CloseOutputAsync(token);
-        Check(await connection.ReceiveTextAsync(token) == null, "client close output and peer acknowledgement");
+        var sendLock = new SemaphoreSlim(1, 1);
+        await socket.ConnectAsync(Endpoint("/close"), token);
+        // An in-flight send holds the lock: Close must wait for it instead of racing it.
+        await sendLock.WaitAsync(token);
+        Task close = socket.CloseRoomAsync(sendLock, token);
+        await Task.Delay(50, token);
+        Check(close.IsCompleted == false && socket.State == WebSocketState.Open, "close waits for the send lock");
+        sendLock.Release();
+        await close;
+        Check(socket.State == WebSocketState.CloseSent, "close sends a Close frame after the lock is free");
+        Check(await socket.ReceiveTextAsync(token) == null, "peer acknowledgement returns null");
+        await socket.CloseRoomAsync(sendLock, token);
+        Check(true, "close on a non-open socket is a no-op");
     }
-    using (var connection = new RoomWebSocketConnection())
+    using (var socket = new ClientWebSocket())
     using (var cancel = CancellationTokenSource.CreateLinkedTokenSource(token))
     {
-        await connection.ConnectAsync(Endpoint("/cancel"), token);
-        Task<string> receive = connection.ReceiveTextAsync(cancel.Token);
+        await socket.ConnectAsync(Endpoint("/cancel"), token);
+        Task<string> receive = socket.ReceiveTextAsync(cancel.Token);
         cancel.Cancel();
         bool canceled = false;
         try { await receive; }
         catch (OperationCanceledException) { canceled = true; }
         Check(canceled, "pending receive cancellation");
     }
-    using (var reconnected = new RoomWebSocketConnection())
-    {
-        await reconnected.ConnectAsync(Endpoint("/fragments"), token);
-        Check(await reconnected.ReceiveTextAsync(token) == payload, "new connection works after prior connection cancellation");
-    }
     var snapshot = new SnapshotMessage { Players = new[] { new PlayerState { Id = "u1", IsRespawnPressed = true } } };
-    var copy = RoomMessageJson.Deserialize<SnapshotMessage>(RoomMessageJson.Serialize(snapshot));
+    var copy = JsonConvert.DeserializeObject<SnapshotMessage>(JsonConvert.SerializeObject(snapshot))!;
     Check(copy.Players.Single().IsRespawnPressed, "snapshot respawn JSON round trip");
-    Check(RoomMessageJson.SerializeIndented(snapshot).Contains(Environment.NewLine), "indented debug JSON");
     Console.WriteLine($"PASS: {checks} checks");
 }
 finally

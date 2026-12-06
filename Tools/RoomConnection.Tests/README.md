@@ -7,4 +7,4 @@ dotnet restore Tools/RoomConnection.Tests/RoomConnection.Tests.csproj --source T
 dotnet run --project Tools/RoomConnection.Tests/RoomConnection.Tests.csproj --no-restore
 ```
 
-If Unity gives the package cache a different suffix, pass its actual DLL path as `-p:NewtonsoftJsonPath=<path>` to both commands. The harness uses the real Unity protocol and connection sources. Loopback TCP access is required for its WebSocket checks. It does not execute `RoomClient` as a Unity component or verify scenes and prefabs.
+If Unity gives the package cache a different suffix, pass its actual DLL path as `-p:NewtonsoftJsonPath=<path>` to both commands. The harness compiles the real Unity `RoomSocketExtensions.cs` and `Protocol.cs`. Loopback TCP access is required for its WebSocket checks. It does not execute `RoomClient` as a Unity component or verify scenes and prefabs.

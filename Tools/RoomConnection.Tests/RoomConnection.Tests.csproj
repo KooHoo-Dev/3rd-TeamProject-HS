@@ -9,8 +9,7 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <Compile Include="Program.cs" />
-    <Compile Include="../../Assets/01. Scripts/1100. Server/RoomWebSocketConnection.cs" Link="RoomWebSocketConnection.cs" />
-    <Compile Include="../../Assets/01. Scripts/1100. Server/RoomMessageJson.cs" Link="RoomMessageJson.cs" />
+    <Compile Include="../../Assets/01. Scripts/1100. Server/RoomSocketExtensions.cs" Link="RoomSocketExtensions.cs" />
     <Compile Include="../../Assets/01. Scripts/1100. Server/Protocol.cs" Link="Protocol.cs" />
     <Reference Include="Newtonsoft.Json">
       <HintPath>$(NewtonsoftJsonPath)</HintPath>
