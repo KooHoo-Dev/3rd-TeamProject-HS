@@ -132,9 +132,6 @@ namespace WeGotOne
             // 잡기에 성공했으므로 더 이상 도망 타이머를 돌릴 필요가 없음
             StopGrabTimer();
 
-            
-            Debug.Log(currentTarget.name);
-            
             grabbedTarget = currentTarget.attachedRigidbody;
             isGrabbing = true;
             

@@ -86,8 +86,6 @@ namespace WeGotOne
 
         private void OnEnable()
         {
-            Debug.Log($"[PlayerStamina OnEnable] GameManager: {GameManager.Instance}");
-            
             GameManager.Instance.SubscribePlayerStarveStateChanged(this);
 
             waterLayer = LayerMask.NameToLayer("Water");
