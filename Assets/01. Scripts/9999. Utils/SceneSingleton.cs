@@ -18,7 +18,6 @@ namespace WeGotOne
             {
                 instance = this as T;
                 // DontDestroyOnLoad(gameObject);
-
                 OnInitialize();
                 isInitialized = true;
             }

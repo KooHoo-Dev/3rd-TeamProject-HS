@@ -41,6 +41,7 @@ namespace WeGotOne
             base.OnInitialize();
             gameOverUI.gameObject.SetActive(false);
             gameWinUI.gameObject.SetActive(false);
+            Debug.Log($"게임메니저 실행");
         }
 
         private async void OnEnable()
