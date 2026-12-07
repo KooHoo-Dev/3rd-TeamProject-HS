@@ -324,6 +324,23 @@ namespace WeGotOne.Tests
             Assert.AreEqual(1, CountEvents("fishSmashed", e => e.WorldItemId == worldItemId), "fishSmashed 횟수");
         }
 
+        // B3: 파티클 없는 충돌(상어 돌진 충돌과 같은 길) → 가짜 게스트가 같은 WorldItemId의 fishSmashSound를 한 번 받고 fishSmashed는 받지 않는다.
+        // 상어가 실제로 돌진해 부딪히는 물리는 MPPM으로 본다.
+        [UnityTest]
+        public IEnumerator B3_HostSmashWithoutParticleComesAsOneSoundEvent()
+        {
+            yield return JoinAsHost();
+            FishStateManager fishManager = SpawnHostFish(ClownFishItemId);
+            int worldItemId = fishManager.WorldItem.WorldItemId;
+
+            fishManager.PlaySmashEffect(1f, withParticle: false);
+            yield return WaitUntil(() => CountEvents("fishSmashSound", e => e.WorldItemId == worldItemId) > 0, "가짜 게스트가 fishSmashSound를 받음");
+            yield return new WaitForSecondsRealtime(1f);
+
+            Assert.AreEqual(1, CountEvents("fishSmashSound", e => e.WorldItemId == worldItemId), "fishSmashSound 횟수");
+            Assert.AreEqual(0, CountEvents("fishSmashed", e => e.WorldItemId == worldItemId), "fishSmashed 횟수");
+        }
+
         // B6: 호스트 물고기 상태를 Runaway로 바꾸면 가짜 게스트가 받는 스냅샷의 CurrentState도 Runaway가 된다.
         [UnityTest]
         public IEnumerator B6_HostFishStateNameGoesIntoSnapshot()

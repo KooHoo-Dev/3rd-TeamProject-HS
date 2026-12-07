@@ -170,7 +170,9 @@ namespace HelloServer
         {
             IsBusy = true;
             socket = new ClientWebSocket();
-            connectionCancellation = CancellationTokenSource.CreateLinkedTokenSource(destroyCancellationToken);
+            // finally는 RoomClient가 파괴된 뒤에도 돈다. 파괴된 뒤 destroyCancellationToken을 읽으면 MissingReferenceException이 나므로 살아 있을 때 받아 둔다.
+            CancellationToken destroyToken = destroyCancellationToken;
+            connectionCancellation = CancellationTokenSource.CreateLinkedTokenSource(destroyToken);
             CancellationToken token = connectionCancellation.Token;
             UniTask sendLoop = UniTask.CompletedTask;
 
@@ -227,7 +229,7 @@ namespace HelloServer
                 QueuePosition = 0;
                 IsBusy = false;
 
-                if (destroyCancellationToken.IsCancellationRequested == false &&
+                if (destroyToken.IsCancellationRequested == false &&
                     SceneManager.GetActiveScene().buildIndex != 0)
                 {
                     SceneManager.LoadScene(0);
