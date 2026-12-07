@@ -1,3 +1,4 @@
+using HelloServer;
 using UnityEngine;
 using WeGotOne.Fish_Interface;
 
@@ -20,11 +21,9 @@ namespace WeGotOne
         private float runawayDuration = 5.0f;
         private float runawayTimer;
 
-        private float bulletSpeed = 5f;
+        private const float BulletSpeed = 5f;
 
         private bool hasShot;
-        
-        private GameObject bulletInstance;
 
         public FishOctopusState(Transform target)
         {
@@ -77,29 +76,38 @@ namespace WeGotOne
             if (owner.BulletPrefab == null)
             {
                 Exit();
+                return;
             }
 
-            if (bulletInstance == null)
-            {
-                bulletInstance = Object.Instantiate(owner.BulletPrefab);
-
-                bulletInstance.SetActive(false);
-            }
-            else return;
-
-            bulletInstance.transform.position = owner.transform.position;
-            bulletInstance.transform.rotation = Quaternion.identity;
-
-            Vector2 direction = (target.transform.position - owner.transform.position).normalized;
-
-            bulletInstance.SetActive(true);
-            
-            if (bulletInstance.TryGetComponent(out Bullet bulletScript))
-            {
-                bulletScript.Fire(direction, bulletSpeed);
-            }
-
+            FireBullet(owner, target.position);
             hasShot = true;
+
+            if (RoomClient.IsInitialized == false)
+                return;
+
+            // 게스트는 이 상태를 돌리지 않으므로 같은 탄을 쏘라고 알린다. 대상은 게스트가 자기 화면의 그 플레이어로 찾는다.
+            PlayerController targetPlayer = target.GetComponentInParent<PlayerController>();
+            RoomClient.Instance.SendEvent(new GameEvent
+            {
+                Kind = "octopusShot",
+                WorldItemId = owner.WorldItem.WorldItemId,
+                PlayerId = targetPlayer.User.Id,
+            });
+        }
+
+        // 먹물 탄 하나를 owner 위치에서 targetPosition 쪽으로 쏜다. 호스트 상태와 게스트 이벤트가 같이 쓴다.
+        // 탄은 연출만 한다(맞으면 파티클).
+        public static void FireBullet(FishStateManager owner, Vector3 targetPosition)
+        {
+            if (owner.BulletPrefab == null)
+                return;
+
+            GameObject bullet = Object.Instantiate(owner.BulletPrefab, owner.transform.position, Quaternion.identity);
+            Vector2 direction = (targetPosition - owner.transform.position).normalized;
+            if (bullet.TryGetComponent(out Bullet bulletScript))
+            {
+                bulletScript.Fire(direction, BulletSpeed);
+            }
         }
 
         private void RunAway()

@@ -26,7 +26,7 @@ namespace WeGotOne.Tests
     // 공용 서버라 한 테스트가 방 1개·2명만 쓰고, 끝날 때 나간다. 테스트는 차례로 돌아 동시에 방 1개다.
     // PlayMode 테스트. 게임 코드 어셈블리(WeGotOne.asmdef)를 참조하고, 테스트마다 메인 메뉴 씬을 불러 시작한다.
     //
-    // 실패 예상(단계 D 후보): A5·A6·A7. 게스트 물고기의 자식 트리거 스크립트가 게스트에서도 상태를 바꾸거나 연출을 낸다.
+    // 단계 D: 게스트 물고기의 자식 트리거(상어·문어·새우)는 게스트에서 멈추고(A5·A6·A7), 보여야 할 연출은 호스트 이벤트로 받는다(A6b·A7b).
     [Category("NetworkSync")]
     public class TestNetworkSync
     {
@@ -153,7 +153,7 @@ namespace WeGotOne.Tests
         }
 
         // A5: 상어가 게스트 플레이어와 겹쳐도 게스트 상어는 스스로 돌진(Shark) 상태가 되면 안 된다.
-        // 실패 예상: SharkCollider가 게스트에서도 ChangeState(new Shark) → Enter가 지형 충돌을 구독해 충돌 소리가 두 번 날 수 있다.
+        // 단계 D 전에는 SharkCollider가 게스트에서도 ChangeState(new Shark)를 해 지형 충돌 소리가 호스트 이벤트와 겹칠 수 있었다.
         [UnityTest]
         public IEnumerator A5_GuestSharkDoesNotStartOwnRush()
         {
@@ -174,7 +174,7 @@ namespace WeGotOne.Tests
         }
 
         // A6: 문어가 게스트 플레이어와 겹쳐도 게스트는 먹물 탄을 따로 만들지 않는다.
-        // 실패 예상: OctopusCollider가 게스트에서도 FishOctopusState.Enter → Bullet Instantiate. 호스트 탄을 보여 줄지는 정책 결정 필요.
+        // 단계 D 전에는 OctopusCollider가 게스트에서도 FishOctopusState.Enter → Bullet Instantiate를 했다. 호스트 탄은 A6b의 이벤트로 보여 준다.
         [UnityTest]
         public IEnumerator A6_GuestOctopusDoesNotShootOwnBullet()
         {
@@ -193,25 +193,44 @@ namespace WeGotOne.Tests
             Assert.AreEqual(0, mostBullets, "게스트가 만든 먹물 탄 개수");
         }
 
-        // A7: 호스트에서 기절(Faint)한 새우는 게스트 플레이어와 겹쳐도 펀치 파티클을 내지 않는다.
-        // 실패 예상: ShrimpPunch.canPunch가 호스트 상태가 아니라 게스트 FishStateManager.CurrentState를 본다.
+        // A7: 펀치할 수 있는(Idle) 새우가 게스트 몸에 닿아도 게스트는 스스로 펀치 파티클을 내지 않는다.
+        // 게스트 몸은 키네마틱이라 넉백은 호스트 스냅샷으로 오고, 파티클은 A7b의 이벤트로 받는다.
         // 펀치 트리거(Punch Area)는 새우 앞쪽에 떨어져 있으므로, 그 트리거 중심이 Player 태그인 몸에 오도록 새우를 옮긴다.
-        // A7_Control이 같은 배치에서 Idle 새우가 펀치하는 것을 보여야 이 테스트의 통과가 의미 있다.
+        // 이 배치는 단계 D 전(cd02e17) A7_Control에서 Idle 새우가 실제로 펀치해 닿는 것을 확인했다.
         [UnityTest]
-        public IEnumerator A7_GuestFaintShrimpDoesNotPunch()
-        {
-            bool punched = false;
-            yield return ShowShrimpOnGuestBody("Faint", result => punched = result);
-            Assert.IsFalse(punched, "호스트에서 기절한 새우가 게스트에서 펀치 파티클을 냈다");
-        }
-
-        // A7 대조: 같은 배치에서 Idle 새우는 펀치한다. 이것이 실패하면 A7의 통과는 배치가 틀려서다.
-        [UnityTest]
-        public IEnumerator A7_Control_GuestIdleShrimpPunches()
+        public IEnumerator A7_GuestShrimpDoesNotPunchOnItsOwn()
         {
             bool punched = false;
             yield return ShowShrimpOnGuestBody("Idle", result => punched = result);
-            Assert.IsTrue(punched, "Idle 새우가 게스트 몸에 닿았는데 펀치하지 않았다(테스트 배치 확인)");
+            Assert.IsFalse(punched, "게스트 새우가 자기 트리거로 펀치 파티클을 냈다");
+        }
+
+        // A7b: 호스트 이벤트 fishPunched → 게스트 새우의 펀치 파티클이 켜진다.
+        [UnityTest]
+        public IEnumerator A7b_GuestShowsPunchFromHostEvent()
+        {
+            yield return JoinAsGuest();
+            yield return ShowGuestFish(MantisShrimpItemId, "Idle");
+            ShrimpPunch punch = guestFish.GetComponentInChildren<ShrimpPunch>(true);
+            // 테스트 전용: 펀치 파티클은 private 필드라 리플렉션으로 읽는다.
+            ParticleSystem punchParticle = (ParticleSystem)typeof(ShrimpPunch)
+                .GetField("punchParticle", BindingFlags.NonPublic | BindingFlags.Instance)
+                .GetValue(punch);
+
+            yield return WaitForTask(SendHostEvent("fishPunched"), "fishPunched 보내기");
+            yield return WaitUntil(() => punchParticle.gameObject.activeSelf, "펀치 파티클 켜짐", SendGuestSnapshot);
+        }
+
+        // A6b: 호스트 이벤트 octopusShot{게스트 플레이어} → 게스트 화면에 먹물 탄이 하나 생긴다.
+        [UnityTest]
+        public IEnumerator A6b_GuestShowsOctopusShotFromHostEvent()
+        {
+            yield return JoinAsGuest();
+            yield return ShowGuestFish(OctopusItemId, "Idle");
+            int bulletsBefore = CountActiveBullets();
+
+            yield return WaitForTask(SendHostEvent("octopusShot", RoomClient.Instance.Me.Id), "octopusShot 보내기");
+            yield return WaitUntil(() => CountActiveBullets() - bulletsBefore == 1, "게스트 먹물 탄 1개", SendGuestSnapshot);
         }
 
         // 새우를 hostState로 보여 주고, 펀치 트리거 중심을 게스트 몸에 맞춘 채 ListenSeconds 동안 펀치 파티클이 켜졌는지 본다.
@@ -431,11 +450,11 @@ namespace WeGotOne.Tests
             lastSnapshotSend = peer.SendAsync(snapshot);
         }
 
-        private Task SendHostEvent(string kind)
+        private Task SendHostEvent(string kind, string playerId = null)
         {
             return peer.SendAsync(new EventMessage
             {
-                Events = new[] { new GameEvent { Kind = kind, WorldItemId = TestFishWorldItemId, Pitch = 1f } },
+                Events = new[] { new GameEvent { Kind = kind, WorldItemId = TestFishWorldItemId, Pitch = 1f, PlayerId = playerId } },
             });
         }
 

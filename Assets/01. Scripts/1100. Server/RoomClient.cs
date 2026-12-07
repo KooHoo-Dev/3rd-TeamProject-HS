@@ -410,9 +410,36 @@ namespace HelloServer
                             worldItem.TryGetComponent(out FishStateManager fish))
                             fish.PlaySmashEffect(gameEvent.Pitch, withParticle: gameEvent.Kind == "fishSmashed");
                         break;
+                    case "fishPunched":
+                        PlayFishPunch(gameEvent);
+                        break;
+                    case "octopusShot":
+                        PlayOctopusShot(gameEvent);
+                        break;
                     default: Debug.Log($"[방] 등록되지 않은 이벤트(kind) : {gameEvent.Kind}"); break;
                 }
             }
+        }
+
+        // 게스트: 호스트 새우가 펀치했다. 펀치 판정·넉백은 호스트 몫이고 여기서는 파티클만 보여 준다.
+        // 그 사이 물고기가 사라졌으면(풀 반환) 보여 줄 것이 없다.
+        private void PlayFishPunch(GameEvent gameEvent)
+        {
+            if (WorldItemRegistry.Instance.TryGetWorldItem(gameEvent.WorldItemId, out WorldItem shrimpItem) == false)
+                return;
+
+            shrimpItem.GetComponentInChildren<ShrimpPunch>().PlayPunchEffect();
+        }
+
+        // 게스트: 호스트 문어가 그 플레이어에게 먹물 탄을 쐈다. 같은 탄을 내 화면의 그 플레이어 쪽으로 쏜다.
+        private void PlayOctopusShot(GameEvent gameEvent)
+        {
+            if (WorldItemRegistry.Instance.TryGetWorldItem(gameEvent.WorldItemId, out WorldItem octopusItem) == false)
+                return;
+            if (remotes.TryGetValue(gameEvent.PlayerId, out PlayerController targetPlayer) == false)
+                return;
+
+            FishOctopusState.FireBullet(octopusItem.GetComponent<FishStateManager>(), targetPlayer.Body.transform.position);
         }
 
         // 호스트: 게스트가 보낸 요청. Id는 서버가 넣어 준 보낸 사람이다.

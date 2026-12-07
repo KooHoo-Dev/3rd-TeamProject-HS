@@ -139,7 +139,8 @@ namespace WeGotOne.Fish_Interface
 
         // 게스트는 물고기 상태를 스스로 정하지 않는다. 호스트 스냅샷의 상태 이름으로 연출만 맞춘다(ApplyRemoteState).
         // 게스트가 따로 돌리면 놓았을 때 기절/도망을 게스트 쪽 저항도로 정해 호스트와 어긋난다.
-        private bool CanRunLocalGameLogic =>
+        // 자식 트리거(SharkCollider·OctopusCollider·ShrimpPunch)도 이 값으로 게스트에서 멈춘다.
+        public bool CanRunLocalGameLogic =>
             RoomClient.IsInitialized == false ||
             RoomClient.Instance.Me == null ||
             RoomClient.Instance.Me.IsHost;
