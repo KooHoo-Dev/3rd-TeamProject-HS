@@ -99,6 +99,9 @@ namespace WeGotOne
         public IEnumerator Death()
         {
             isRespawning = true;
+            // 게스트 화면에서도 같은 순간에 죽는 연출을 시작하게 알린다. 호스트가 아니면 SendEvent가 무시한다.
+            if (RoomClient.IsInitialized && User != null)
+                RoomClient.Instance.SendEvent(new GameEvent { Kind = "respawnStarted", PlayerId = User.Id });
             AudioManager.Instance.PlaySfx(AudioManager.Sfx.PulseEnd);
 
             ClearArmDirections();
@@ -363,17 +366,11 @@ namespace WeGotOne
             return highestForce;
         }
 
-        public void ApplyInput(Vector2 moveInput, bool leftGrab, bool rightGrab, bool isBuildKeyHold, bool isPressRespawn)
+        public void ApplyInput(Vector2 moveInput, bool leftGrab, bool rightGrab, bool isBuildKeyHold)
         {
             if (IsParalysis)
             {
                 Debug.Log("IsParalysis");
-                return;
-            }
-
-            if (isPressRespawn)
-            {
-                StartRespawn();
                 return;
             }
             
@@ -384,7 +381,7 @@ namespace WeGotOne
 
         public void ApplySnapshot(PlayerState position, bool leftGrab, bool rightGrab)
         {
-            body.ApplySnapshot(position.CurrentHunger, position.IsRespawnPressed);
+            body.ApplySnapshot(position.CurrentHunger);
             
             // 서버에서 들어온 값 저장
             Vector2 newBodyPosition = ToVector2(position.Body);

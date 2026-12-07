@@ -11,6 +11,7 @@ using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 using WeGotOne;
+using WeGotOne.Fish_Interface;
 
 namespace HelloServer
 {
@@ -51,7 +52,6 @@ namespace HelloServer
 
         [SerializeField] private Transform spawnPoint;
 
-        private bool isRespawn;
         // 서버가 정해 준 내 정보. welcome 을 받기 전에는 비어 있다.
         public User Me { get; private set; }
 
@@ -82,7 +82,8 @@ namespace HelloServer
         // SSG 커스텀 : 플레이어 맞춰서 편집
         private readonly Dictionary<string, PlayerController> remotes = new Dictionary<string, PlayerController>();
         private readonly HashSet<string> arrivedPlayerIds = new HashSet<string>();
-        private readonly HashSet<string> respawnRequestingPlayerIds = new HashSet<string>();
+        // 호스트가 만든 "한 번만 일어나는 일". 다음 스냅샷 직전에 묶어 보낸다.
+        private readonly List<GameEvent> pendingEvents = new List<GameEvent>();
         private readonly List<string> cameraIdList = new List<string>();
 
         // 오간 말. 너무 쌓이지 않게 앞에서부터 버린다.
@@ -141,20 +142,26 @@ namespace HelloServer
         public IReadOnlyList<string> ChatLog => chatLog;
         public PlayerController LocalPlayer => localPlayer;
 
+        // 옵션 창의 리스폰 버튼. 호스트는 바로 죽고, 게스트는 호스트에게 요청만 보낸다.
         public void RequestRespawn()
         {
-            isRespawn = true;
-        }
+            if (Me == null) return;
 
-        public bool ConsumeLocalRespawnRequest()
-        {
-            if (isRespawn == false)
+            if (Me.IsHost)
             {
-                return false;
+                if (localPlayer != null) localPlayer.StartRespawn();
+                return;
             }
 
-            isRespawn = false;
-            return true;
+            SendAsync(new GuestEventMessage { Kind = "respawn" }).Forget();
+        }
+
+        // 호스트에서 일어난 일을 게스트에게 알린다. 호스트가 아니면 무시한다.
+        public void SendEvent(GameEvent gameEvent)
+        {
+            if (Me == null || Me.IsHost == false) return;
+
+            pendingEvents.Add(gameEvent);
         }
 
         // 접속하고, 이름을 알리고, 끊길 때까지 듣는다.
@@ -163,7 +170,9 @@ namespace HelloServer
         {
             IsBusy = true;
             socket = new ClientWebSocket();
-            connectionCancellation = CancellationTokenSource.CreateLinkedTokenSource(destroyCancellationToken);
+            // finally는 RoomClient가 파괴된 뒤에도 돈다. 파괴된 뒤 destroyCancellationToken을 읽으면 MissingReferenceException이 나므로 살아 있을 때 받아 둔다.
+            CancellationToken destroyToken = destroyCancellationToken;
+            connectionCancellation = CancellationTokenSource.CreateLinkedTokenSource(destroyToken);
             CancellationToken token = connectionCancellation.Token;
             UniTask sendLoop = UniTask.CompletedTask;
 
@@ -220,7 +229,7 @@ namespace HelloServer
                 QueuePosition = 0;
                 IsBusy = false;
 
-                if (destroyCancellationToken.IsCancellationRequested == false &&
+                if (destroyToken.IsCancellationRequested == false &&
                     SceneManager.GetActiveScene().buildIndex != 0)
                 {
                     SceneManager.LoadScene(0);
@@ -311,6 +320,8 @@ namespace HelloServer
                 case "inputGroup":
                     OnGuestInputGroup(JsonConvert.DeserializeObject<GuestInputGroupMessage>(json)); break;
                 case "snapshot": OnSnapshot(JsonConvert.DeserializeObject<SnapshotMessage>(json)); break;
+                case "event": OnEvent(JsonConvert.DeserializeObject<EventMessage>(json)); break;
+                case "guestEvent": OnGuestEvent(JsonConvert.DeserializeObject<GuestEventMessage>(json)); break;
                 case "queued": OnQueued(JsonConvert.DeserializeObject<QueuedMessage>(json)); break;
                 case "serverClosing": OnServerClosing(JsonConvert.DeserializeObject<ServerClosingMessage>(json)); break;
                 default: Debug.Log($"[방] 등록되지 않은 종류(type) : {type}"); break;
@@ -327,11 +338,6 @@ namespace HelloServer
 
             foreach (PlayerState state in message.Players)
             {
-                if (state.Id == Me.Id && state.IsRespawnPressed)
-                {
-                    isRespawn = false;
-                }
-
                 if (remotes.TryGetValue(state.Id, out PlayerController remote))
                 {
                     remote.ApplySnapshot(state, state.IsLeftGrab, state.IsRightGrab);
@@ -377,17 +383,74 @@ namespace HelloServer
                     continue;
                 }
                 
-                if (input.IsPressRespawn == false)
-                {
-                    respawnRequestingPlayerIds.Remove(input.Id);
-                }
-
                 if (remotes.TryGetValue(input.Id, out PlayerController remote) == false) continue;
-                bool isNewRespawnRequest = input.IsPressRespawn && respawnRequestingPlayerIds.Add(input.Id);
-                remote.ApplyInput(new Vector2(input.X, input.Y), input.IsLeftShiftHold, input.IsRightShiftHold, input.IsBuildKeyHold, isNewRespawnRequest);
+                remote.ApplyInput(new Vector2(input.X, input.Y), input.IsLeftShiftHold, input.IsRightShiftHold, input.IsBuildKeyHold);
             }
 
             GuestInputGroupMessage = message;
+        }
+
+        // 게스트: 호스트에서 한 번 일어난 일을 같은 순간에 재생한다.
+        private void OnEvent(EventMessage message)
+        {
+            if (Me.IsHost || message.Events == null) return;
+
+            foreach (GameEvent gameEvent in message.Events)
+            {
+                switch (gameEvent.Kind)
+                {
+                    case "respawnStarted":
+                        if (remotes.TryGetValue(gameEvent.PlayerId, out PlayerController player))
+                            player.StartRespawn();
+                        break;
+                    case "itemPickedUp":
+                        AudioManager.Instance.PlaySfx(AudioManager.Sfx.GetItem);
+                        break;
+                    case "fishSmashed":
+                    case "fishSmashSound":
+                        if (WorldItemRegistry.Instance.TryGetWorldItem(gameEvent.WorldItemId, out WorldItem worldItem) &&
+                            worldItem.TryGetComponent(out FishStateManager fish))
+                            fish.PlaySmashEffect(gameEvent.Pitch, withParticle: gameEvent.Kind == "fishSmashed");
+                        break;
+                    case "fishPunched":
+                        PlayFishPunch(gameEvent);
+                        break;
+                    case "octopusShot":
+                        PlayOctopusShot(gameEvent);
+                        break;
+                    default: Debug.Log($"[방] 등록되지 않은 이벤트(kind) : {gameEvent.Kind}"); break;
+                }
+            }
+        }
+
+        // 게스트: 호스트 새우가 펀치했다. 펀치 판정·넉백은 호스트 몫이고 여기서는 파티클만 보여 준다.
+        // 그 사이 물고기가 사라졌으면(풀 반환) 보여 줄 것이 없다.
+        private void PlayFishPunch(GameEvent gameEvent)
+        {
+            if (WorldItemRegistry.Instance.TryGetWorldItem(gameEvent.WorldItemId, out WorldItem shrimpItem) == false)
+                return;
+
+            shrimpItem.GetComponentInChildren<ShrimpPunch>().PlayPunchEffect();
+        }
+
+        // 게스트: 호스트 문어가 그 플레이어에게 먹물 탄을 쐈다. 같은 탄을 내 화면의 그 플레이어 쪽으로 쏜다.
+        private void PlayOctopusShot(GameEvent gameEvent)
+        {
+            if (WorldItemRegistry.Instance.TryGetWorldItem(gameEvent.WorldItemId, out WorldItem octopusItem) == false)
+                return;
+            if (remotes.TryGetValue(gameEvent.PlayerId, out PlayerController targetPlayer) == false)
+                return;
+
+            FishOctopusState.FireBullet(octopusItem.GetComponent<FishStateManager>(), targetPlayer.Body.transform.position);
+        }
+
+        // 호스트: 게스트가 보낸 요청. Id는 서버가 넣어 준 보낸 사람이다.
+        private void OnGuestEvent(GuestEventMessage message)
+        {
+            if (Me.IsHost == false) return;
+
+            if (message.Kind == "respawn" && remotes.TryGetValue(message.Id, out PlayerController player))
+                player.StartRespawn();
         }
         
         private void ClearInfo()
@@ -408,7 +471,7 @@ namespace HelloServer
             remotes.Clear();
             cameraIdList.Clear();
             arrivedPlayerIds.Clear();
-            respawnRequestingPlayerIds.Clear();
+            pendingEvents.Clear();
 
             localPlayer = null;
         }
@@ -693,7 +756,14 @@ namespace HelloServer
                 snapshot.ActivePlayerCount = GameManager.Instance.ActivePlayerCount;
                 snapshot.ArrivedPlayerCount = GameManager.Instance.ArrivedPlayerCount;
 
-                // 5. 서버로 패킷 전송
+                // 5. 서버로 패킷 전송. 이번 틱에 쌓인 이벤트를 스냅샷보다 먼저 보낸다.
+                if (pendingEvents.Count > 0)
+                {
+                    EventMessage eventMessage = new EventMessage { Events = pendingEvents.ToArray() };
+                    pendingEvents.Clear();
+                    await SendAsync(eventMessage);
+                }
+
                 SnapshotMessage = snapshot;
                 await SendAsync(snapshot);
             }
@@ -703,19 +773,13 @@ namespace HelloServer
                 Vector2 input = SimpleInput.GetMoveAxisRaw();
                 Keyboard keyboard = Keyboard.current;
                 Mouse mouse = Mouse.current;
-                bool isPressRespawn = isRespawn;
                 await SendInputMessages(input, mouse.leftButton.isPressed, mouse.rightButton.isPressed,
-                    keyboard.fKey.isPressed, isPressRespawn);
-
-                if (isPressRespawn)
-                {
-                    isRespawn = false;
-                }
+                    keyboard.fKey.isPressed);
             }
         }
 
 
-        private async UniTask SendInputMessages(Vector2 input, bool leftGrab, bool rightGrab, bool buildKey, bool  pressRespawn)
+        private async UniTask SendInputMessages(Vector2 input, bool leftGrab, bool rightGrab, bool buildKey)
         {
             // 플레이어 스스로의 입력 넣기
             GuestInputMessage = new GuestInputMessage
@@ -726,7 +790,6 @@ namespace HelloServer
                 IsLeftShiftHold = leftGrab,
                 IsRightShiftHold = rightGrab,
                 IsBuildKeyHold = buildKey,
-                IsPressRespawn = pressRespawn,
             };
             await SendAsync(GuestInputMessage);
         }
@@ -775,7 +838,6 @@ namespace HelloServer
             {
                 Id = playerId,
                 CurrentHunger = remotes[playerId].Body.CurrentStamina,
-                IsRespawnPressed = remotes[playerId].IsRespawning,
                 Body = new PartState
                 {
                     X = remotes[playerId].Body.transform.position.x,

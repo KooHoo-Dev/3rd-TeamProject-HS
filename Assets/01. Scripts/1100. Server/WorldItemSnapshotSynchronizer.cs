@@ -104,9 +104,13 @@ namespace WeGotOne
 
             foreach (FishState state in fishStates)
             {
+                // 풀에서 새로 꺼낸 물고기 = 막 나타남. 풀이 이미 켜 두므로 activeSelf로는 알 수 없다.
+                // 등록된 물고기는 늘 켜져 있다(꺼질 때는 Release가 등록도 지운다).
+                bool takenFromPool = false;
                 if (worldItemRegistry.TryGetWorldItem(state.WorldItemId, out WorldItem worldItem) == false)
                 {
-                    worldItem = FishObjectPool.Instance.Get(state.ItemId);
+                    worldItem = FishObjectPool.Instance.Get(state.ItemId, new Vector3(state.X, state.Y, 0f));
+                    takenFromPool = true;
                     if (worldItem == null)
                         continue;
 
@@ -129,11 +133,10 @@ namespace WeGotOne
                     continue;
                 }
 
-                bool wasActive = worldItem.gameObject.activeSelf;
                 worldItem.SetIsPickUp(false);
                 worldItem.gameObject.SetActive(true);
                 LockFishForGuest(fish);
-                fish.ApplySnapshot(state, wasActive == false);
+                fish.ApplySnapshot(state, takenFromPool);
                 receivedWorldItemIds.Add(state.WorldItemId);
                 missingFishWorldItemIds.Remove(state.WorldItemId);
             }

@@ -220,8 +220,7 @@ namespace WeGotOne
         private void SpawnFish(int itemId)
         {
             FishObjectPool pool = FishObjectPool.Instance;
-            WorldItem fish = pool.Get(itemId);
-            fish.transform.position = RoomClient.Instance.Local.Body.transform.position + Vector3.right * 3f;
+            WorldItem fish = pool.Get(itemId, RoomClient.Instance.Local.Body.transform.position + Vector3.right * 3f);
             fish.GetComponent<FishMovement>().SetWaterArea(
                 GameObject.Find("WaterBorderLine").GetComponent<Collider2D>());
             if (!pool.GetComponent<WorldItemRegistry>().RegisterNewDynamic(fish, out _))

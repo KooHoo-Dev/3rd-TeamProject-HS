@@ -89,7 +89,7 @@ namespace WeGotOne.Fish_Interface
         {
             if (owner == null) return;
             
-            AudioManager.Instance.PlaySfx(AudioManager.Sfx.FishTerrainSmashed, sfxPitch);
+            owner.PlaySmashEffect(sfxPitch, withParticle: false);
             float damageToResistance = impactStrength * collisionRatio; 
             owner.DecreaseResistance(damageToResistance);
             owner.FishMovement.StopMove();
