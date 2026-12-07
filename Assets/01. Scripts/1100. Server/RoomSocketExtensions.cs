@@ -1,6 +1,10 @@
 using System;
 using System.IO;
 using System.Net.WebSockets;
+#if UNITY_WEBGL && !UNITY_EDITOR
+// 웹 빌드에서는 .NET 소켓이 동작하지 않아 브라우저 WebSocket을 쓰는 대역으로 바꿔 끼운다. (WebGLClientWebSocket.cs)
+using ClientWebSocket = HelloServer.WebGLClientWebSocket;
+#endif
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
