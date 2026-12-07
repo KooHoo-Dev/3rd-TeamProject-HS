@@ -8,14 +8,12 @@ using Cysharp.Threading.Tasks;
 using HelloServer;
 using Newtonsoft.Json;
 using NUnit.Framework;
-using UnityEditor;
-using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using WeGotOne.Fish_Interface;
 
-namespace WeGotOne.Editor.Tests
+namespace WeGotOne.Tests
 {
     // 호스트·게스트 동기화 확인. 계획: report/WGO/2026-12-07-동기화-대상-PlayMode-테스트-계획.md
     //
@@ -25,13 +23,11 @@ namespace WeGotOne.Editor.Tests
     //
     // 필요: 그 서버가 feature/event-channel 이후 빌드여야 event·guestEvent를 전달한다(main은 버림).
     // 공용 서버라 한 테스트가 방 1개·2명만 쓰고, 끝날 때 나간다. 테스트는 차례로 돌아 동시에 방 1개다.
-    // 게임 클래스(Assembly-CSharp)를 참조하려고 EditMode 테스트(Editor 폴더)에서 EnterPlayMode로 들어간다.
-    // 시작 씬은 playModeStartScene으로 메인 메뉴를 쓰므로 에디터에 열린 씬은 건드리지 않는다.
+    // PlayMode 테스트. 게임 코드 어셈블리(WeGotOne.asmdef)를 참조하고, 테스트마다 메인 메뉴 씬을 불러 시작한다.
     [Category("NetworkSync")]
     public class TestNetworkSync
     {
-        private const string MainMenuScenePath = "Assets/00. Scenes/MainMenu.unity";
-        private const string PreviousStartSceneKey = "TestNetworkSync.PreviousStartScene";
+        private const int MainMenuSceneBuildIndex = 0;
         private const float TimeoutSeconds = 10f;
         private const int GameSceneBuildIndex = 1;
 
@@ -54,21 +50,15 @@ namespace WeGotOne.Editor.Tests
                 peer.Dispose();
                 peer = null;
             }
-
-            if (Application.isPlaying)
-                yield return new ExitPlayMode();
-
-            RestoreStartScene();
         }
 
         // 실제 게임의 나가기(QuitGame)와 같은 길로 끊는다.
         // 연결된 채로 플레이 모드를 끄면 RoomClient.RunAsync의 finally가 이미 파괴된 RoomClient의
         // destroyCancellationToken을 읽어 MissingReferenceException 로그를 남기고, 테스트가 그 로그로 실패한다.
+        // RoomClient는 DontDestroyOnLoad라 다음 테스트까지 남는다. 나가 두어야 다음 테스트가 새 방에 들어간다.
         private static IEnumerator LeaveRoom()
         {
-            bool isPlaying = Application.isPlaying;
-            bool hasRoomClient = RoomClient.IsInitialized;
-            if (isPlaying == false || hasRoomClient == false) yield break;
+            if (RoomClient.IsInitialized == false) yield break;
             if (RoomClient.Instance.IsBusy == false) yield break;
 
             RoomClient.Instance.QuitGame().Forget();
@@ -81,9 +71,7 @@ namespace WeGotOne.Editor.Tests
         [UnityTest]
         public IEnumerator A1_GuestFollowsHostRunawayVisual()
         {
-            UseMainMenuAsStartScene();
-            yield return new EnterPlayMode();
-            yield return PrepareRoomClient();
+            yield return LoadMainMenu();
 
             string roomCode = NewRoomCode();
             Task<FakeRoomPeer> joinHost = FakeRoomPeer.JoinAsync(serverUrl, roomCode, "가짜 호스트");
@@ -107,7 +95,6 @@ namespace WeGotOne.Editor.Tests
                 CurrentState = "Idle",
             };
 
-            lastSnapshotSend = Task.CompletedTask;
             FishStateManager fishManager = null;
             yield return WaitUntil(() => TryGetGuestFish(out fishManager), "게스트에 물고기가 생김",
                 () => SendGuestSnapshot(fish));
@@ -133,9 +120,7 @@ namespace WeGotOne.Editor.Tests
         [UnityTest]
         public IEnumerator B1_GuestRespawnRequestComesBackAsOneEvent()
         {
-            UseMainMenuAsStartScene();
-            yield return new EnterPlayMode();
-            yield return PrepareRoomClient();
+            yield return LoadMainMenu();
 
             string roomCode = NewRoomCode();
             RoomClient.Instance.Join(roomCode, "에디터 호스트", Color.white);
@@ -157,27 +142,14 @@ namespace WeGotOne.Editor.Tests
 
         // ── 준비 ──
 
-        private static void UseMainMenuAsStartScene()
+        private IEnumerator LoadMainMenu()
         {
-            SceneAsset previous = EditorSceneManager.playModeStartScene;
-            string previousPath = previous != null ? AssetDatabase.GetAssetPath(previous) : "";
-            SessionState.SetString(PreviousStartSceneKey, previousPath);
-            EditorSceneManager.playModeStartScene = AssetDatabase.LoadAssetAtPath<SceneAsset>(MainMenuScenePath);
-        }
-
-        private static void RestoreStartScene()
-        {
-            string previousPath = SessionState.GetString(PreviousStartSceneKey, "");
-            EditorSceneManager.playModeStartScene = previousPath == ""
-                ? null
-                : AssetDatabase.LoadAssetAtPath<SceneAsset>(previousPath);
-        }
-
-        private IEnumerator PrepareRoomClient()
-        {
+            SceneManager.LoadScene(MainMenuSceneBuildIndex);
             yield return WaitUntil(() => RoomClient.IsInitialized, "RoomClient 준비");
 
-            serverUrl = new SerializedObject(RoomClient.Instance).FindProperty("url").stringValue;
+#if UNITY_EDITOR
+            serverUrl = new UnityEditor.SerializedObject(RoomClient.Instance).FindProperty("url").stringValue;
+#endif
         }
 
         private static string NewRoomCode()
@@ -195,9 +167,7 @@ namespace WeGotOne.Editor.Tests
 
         // ── A 도우미 ──
 
-        // 초기값을 여기서 주지 않는다. EnterPlayMode의 도메인 다시 읽기 뒤 테스트 객체가 생성자 없이 복원되면
-        // 필드 초기값이 빠져 null이 된다(첫 실행 A1 NullReferenceException). A1이 플레이 모드 안에서 채운다.
-        private Task lastSnapshotSend;
+        private Task lastSnapshotSend = Task.CompletedTask;
 
         // 실제 호스트처럼 스냅샷을 계속 보낸다. 앞의 전송이 끝나야 다음 것을 보낸다.
         private void SendGuestSnapshot(FishState fish)

@@ -1,6 +1,4 @@
-﻿using System;
-using UnityEngine;
-using UnityEngine.InputSystem.iOS;
+﻿using UnityEngine;
 using WeGotOne.Fish_Interface;
 
 namespace WeGotOne
