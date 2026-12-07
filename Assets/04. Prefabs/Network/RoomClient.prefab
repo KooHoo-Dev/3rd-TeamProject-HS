@@ -46,7 +46,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 810bdfb19dcb94b4186121c042588960, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::HelloServer.RoomClient
-  url: ws://13.124.81.31:5000/room
+  url: wss://d1mt82eek1kswd.cloudfront.net/room
   nickName: Host
   roomCode: 12356423123
   playerColor: {r: 1, g: 1, b: 1, a: 1}
