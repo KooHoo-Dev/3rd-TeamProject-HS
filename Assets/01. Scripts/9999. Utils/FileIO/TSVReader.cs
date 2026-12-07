@@ -8,6 +8,10 @@ using System.Threading.Tasks;
 using CsvHelper;
 using CsvHelper.Configuration;
 using UnityEngine;
+#if UNITY_WEBGL && !UNITY_EDITOR
+using Cysharp.Threading.Tasks;
+using UnityEngine.Networking;
+#endif
 
 public static class TSVReader
 {
@@ -34,15 +38,34 @@ public static class TSVReader
         string folderPath = Path.Combine(basePath, "Table");
         string filePath = Path.Combine(folderPath, tableName + ".tsv");
 
+#if UNITY_WEBGL && !UNITY_EDITOR
+        // WebGL에서는 streamingAssetsPath가 URL이라 File API로 읽을 수 없다. 웹 요청으로 받는다.
+        if (isStreamingAssetPath)
+        {
+            string text = await DownloadTextAsync(filePath);
+            if (text == null)
+            {
+                return null;
+            }
+
+            return await ParseAsync<T>(new StringReader(text), tableName);
+        }
+#endif
+
         if (File.Exists(filePath) == false)
         {
             Debug.LogError($"[TableLoader] 파일이 존재하지 않습니다: {filePath}");
             return null;
         }
 
+        return await ParseAsync<T>(new StreamReader(filePath), tableName);
+    }
+
+    private static async Task<List<T>> ParseAsync<T>(TextReader source, string tableName)
+    {
         try
         {
-            using var reader = new StreamReader(filePath);
+            using var reader = source;
             using var csv = new CsvReader(reader, TsvConfig);
 
             var records = new List<T>();
@@ -59,6 +82,29 @@ public static class TSVReader
             return null;
         }
     }
+
+#if UNITY_WEBGL && !UNITY_EDITOR
+    private static async UniTask<string> DownloadTextAsync(string url)
+    {
+        using UnityWebRequest request = UnityWebRequest.Get(url);
+        try
+        {
+            await request.SendWebRequest();
+        }
+        catch (UnityWebRequestException)
+        {
+            // 실패 내용은 아래 result 검사에서 남긴다.
+        }
+
+        if (request.result != UnityWebRequest.Result.Success)
+        {
+            Debug.LogError($"[TableLoader] 파일을 받지 못했습니다: {url} ({request.error})");
+            return null;
+        }
+
+        return request.downloadHandler.text;
+    }
+#endif
 
     public static List<T> ReadTable<T>(string filePath)
     {
