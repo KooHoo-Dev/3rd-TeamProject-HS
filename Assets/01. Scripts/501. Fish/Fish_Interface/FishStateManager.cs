@@ -108,6 +108,7 @@ namespace WeGotOne.Fish_Interface
             grabbingHands.Clear();
 
             StartPosition = transform.position;
+            StartPosY = transform.position.y;
             fishMovement = GetComponent<FishMovement>();
             obstacleSensor = GetComponent<FishObstacleSensor>();
             if (obstacleSensor != null)
@@ -119,6 +120,8 @@ namespace WeGotOne.Fish_Interface
             StopConfusedParticle();
             TargetPosition = Vector3.zero;
             BaitInfo = null;
+            TargetInfo = null;
+            PlayerRootPosition = null;
             Hunger = Random.Range(60f, 100f);
             FishName = gameObject.name;
             
@@ -132,12 +135,6 @@ namespace WeGotOne.Fish_Interface
 
             ObjectPool = FindFirstObjectByType<FishObjectPool>();
             ChangeState(new FishIdleState());
-            
-        }
-
-        private void Start()
-        {
-            StartPosY = transform.position.y;
         }
 
         // 게스트는 물고기 상태를 스스로 정하지 않는다. 호스트 스냅샷의 상태 이름으로 연출만 맞춘다(ApplyRemoteState).
@@ -391,8 +388,12 @@ namespace WeGotOne.Fish_Interface
         // withParticle: 잡힌 물고기 충돌은 파티클+소리, 상어 돌진 충돌은 소리만(지금 호스트 연출 그대로).
         public void PlaySmashEffect(float sfxPitch, bool withParticle)
         {
+            // Fish Hit 자식은 프리팹에서 꺼져 있다. 꺼진 오브젝트의 Play()는 아무것도 하지 않으므로 먼저 켠다.
             if (withParticle && HitParticle)
+            {
+                HitParticle.gameObject.SetActive(true);
                 HitParticle.Play();
+            }
             if (AudioManager.Instance.sfxClips[(int)AudioManager.Sfx.FishTerrainSmashed])
                 AudioManager.Instance.PlaySfx(AudioManager.Sfx.FishTerrainSmashed, sfxPitch);
 

@@ -22,7 +22,8 @@ namespace WeGotOne
             worldItemRegistry = WorldItemRegistry.Instance;
         }
 
-        public WorldItem Get(int itemId)
+        // 꺼내는 쪽이 정한 위치에 먼저 두고 켠다. FishStateManager.OnEnable이 이 위치를 시작 위치로 저장한다.
+        public WorldItem Get(int itemId, Vector3 position)
         {
             if (inactiveFishByItemId.TryGetValue(itemId, out Queue<WorldItem> inactiveFish))
             {
@@ -32,7 +33,7 @@ namespace WeGotOne
                     if (pooledFish == null)
                         continue;
 
-                    InitializeFish(pooledFish);
+                    InitializeFish(pooledFish, position);
                     activeFish.Add(pooledFish);
                     return pooledFish;
                 }
@@ -45,8 +46,8 @@ namespace WeGotOne
                 return null;
             }
 
-            WorldItem fish = Instantiate(prefab);
-            InitializeFish(fish);
+            WorldItem fish = Instantiate(prefab, position, prefab.transform.rotation);
+            InitializeFish(fish, position);
             activeFish.Add(fish);
             return fish;
         }
@@ -110,8 +111,9 @@ namespace WeGotOne
             return prefab != null && prefab.TryGetComponent<Fish>(out _);
         }
         
-        private void InitializeFish(WorldItem fish)
+        private void InitializeFish(WorldItem fish, Vector3 position)
         {
+            fish.transform.position = position;
             fish.ResetTransformSnapshot();
             fish.SetIsPickUp(false);
             fish.gameObject.SetActive(true);

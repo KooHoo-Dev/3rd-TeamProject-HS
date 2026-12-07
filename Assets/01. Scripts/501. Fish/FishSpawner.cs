@@ -72,9 +72,8 @@ namespace WeGotOne
 
         public void Spawn()
         {
-            WorldItem fish = FishObjectPool.Instance.Get(fishItem.ItemId);
+            WorldItem fish = FishObjectPool.Instance.Get(fishItem.ItemId, transform.position);
 
-            fish.transform.position = transform.position;
             if (fish.TryGetComponent(out FishMovement fishMovement))
             {
                 fishMovement.SetWaterArea(waterArea);
