@@ -6,6 +6,7 @@ using System.Net.WebSockets;
 using ClientWebSocket = HelloServer.WebGLClientWebSocket;
 #endif
 using System.Threading;
+using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.Networking;
 using Cysharp.Threading.Tasks;
@@ -53,6 +54,15 @@ namespace HelloServer
         // 보내는 쪽이 더 자주 보내도 되지만, 받는 쪽이 그만큼 자주 보게 되지는 않는다.
         [SerializeField]
         private float sendPerSecond = 20f;
+
+        // 보내는 float를 소수 몇 자리까지 남길지. 위치 0.001 단위, 회전 쿼터니언 0.001(약 0.1도)이면 화면에서 차이가 안 보인다.
+        // 기본 출력(-12.345678)보다 글자 수가 줄어 스냅샷 크기가 준다.
+        private const int SentFloatDecimals = 3;
+
+        private static readonly JsonSerializerSettings sendSettings = new()
+        {
+            Converters = { new RoundedFloatConverter(SentFloatDecimals) }
+        };
 
         [SerializeField] private Transform spawnPoint;
 
@@ -271,9 +281,15 @@ namespace HelloServer
         // 끊길 때까지 계속 듣는다. 끊김은 예외(RunAsync에서 처리) 또는 Close 프레임(null)으로 온다.
         private async UniTask ReceiveLoopAsync(CancellationToken token)
         {
+            // 첫 바퀴는 LastUpdate에서 들어온다. Handle 뒤로는 늘 Update 안이다.
+            bool isInsideUpdate = false;
             while (true)
             {
-                string json = await socket.ReceiveTextAsync(token).AsUniTask();
+                Task<string> receiving = socket.ReceiveTextAsync(token);
+                // 이미 도착해 있던 메시지는 기다리지 않고 이번 Update에서 이어서 처리한다.
+                // 메시지마다 한 프레임씩 기다리면 이벤트 뒤 스냅샷이 한 프레임 늦고, 프레임당 하나만 처리해 쌓인다.
+                bool canHandleThisFrame = isInsideUpdate && receiving.IsCompleted;
+                string json = await receiving.AsUniTask();
                 if (json == null)
                 {
                     Debug.Log("[방] 서버가 연결을 닫았다");
@@ -282,8 +298,10 @@ namespace HelloServer
 
                 // 호스트가 게스트 입력 받아오거나, 게스트가 호스트 스냅샷 받아오는 시점을 Update 이전으로 고정.
                 // 본 스레드로 돌아온 뒤 유니티 오브젝트를 만진다.
-                await UniTask.Yield(PlayerLoopTiming.Update, token);
+                if (canHandleThisFrame == false)
+                    await UniTask.Yield(PlayerLoopTiming.Update, token);
                 Handle(json);
+                isInsideUpdate = true;
             }
         }
 
@@ -813,7 +831,7 @@ namespace HelloServer
             CancellationTokenSource cancellation = connectionCancellation;
             if (currentSocket == null || cancellation == null) return;
 
-            string json = JsonConvert.SerializeObject(message);
+            string json = JsonConvert.SerializeObject(message, sendSettings);
             try
             {
                 await currentSocket.SendTextAsync(sendLock, json, cancellation.Token).AsUniTask();
@@ -932,7 +950,31 @@ namespace HelloServer
         {
             Debug.Log(
                 JsonConvert.SerializeObject(GuestInputMessage, Formatting.Indented)
-            );       
+            );
+        }
+
+        // 보내는 메시지의 float를 정해진 자리수로 반올림해 쓴다. 받을 때는 기본 읽기를 그대로 쓴다.
+        private sealed class RoundedFloatConverter : JsonConverter<float>
+        {
+            private readonly int decimals;
+
+            public RoundedFloatConverter(int decimals)
+            {
+                this.decimals = decimals;
+            }
+
+            public override bool CanRead => false;
+
+            public override void WriteJson(JsonWriter writer, float value, JsonSerializer serializer)
+            {
+                writer.WriteValue(Math.Round((double)value, decimals));
+            }
+
+            public override float ReadJson(JsonReader reader, Type objectType, float existingValue, bool hasExistingValue,
+                JsonSerializer serializer)
+            {
+                throw new NotSupportedException();
+            }
         }
     }
 }
