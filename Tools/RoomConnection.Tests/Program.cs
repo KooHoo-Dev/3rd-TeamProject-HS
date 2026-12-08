@@ -115,9 +115,10 @@ try
         catch (OperationCanceledException) { canceled = true; }
         Check(canceled, "pending receive cancellation");
     }
-    var snapshot = new SnapshotMessage { Players = new[] { new PlayerState { Id = "u1", IsRespawnPressed = true } } };
-    var copy = JsonConvert.DeserializeObject<SnapshotMessage>(JsonConvert.SerializeObject(snapshot))!;
-    Check(copy.Players.Single().IsRespawnPressed, "snapshot respawn JSON round trip");
+    // Respawn moved from PlayerState.IsRespawnPressed to a guestEvent (d4256b5).
+    var respawn = new GuestEventMessage { Id = "u1", Kind = "respawn" };
+    var copy = JsonConvert.DeserializeObject<GuestEventMessage>(JsonConvert.SerializeObject(respawn))!;
+    Check(copy.Type == "guestEvent" && copy.Id == "u1" && copy.Kind == "respawn", "guest respawn event JSON round trip");
     Console.WriteLine($"PASS: {checks} checks");
 }
 finally
