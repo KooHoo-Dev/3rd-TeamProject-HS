@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
 using System.Net.WebSockets;
+using System.Text;
 #if UNITY_WEBGL && !UNITY_EDITOR
 // 웹 빌드에서는 .NET 소켓이 동작하지 않아 브라우저 WebSocket을 쓰는 대역으로 바꿔 끼운다. (WebGLClientWebSocket.cs)
 using ClientWebSocket = HelloServer.WebGLClientWebSocket;
@@ -341,7 +344,7 @@ namespace HelloServer
                 case "leave": OnLeave(JsonConvert.DeserializeObject<LeaveMessage>(json)); break;
                 case "inputGroup":
                     OnGuestInputGroup(JsonConvert.DeserializeObject<GuestInputGroupMessage>(json)); break;
-                case "snapshot": OnSnapshot(JsonConvert.DeserializeObject<SnapshotMessage>(json)); break;
+                case "snapshot": OnSnapshot(InflateSnapshot(json)); break;
                 case "event": OnEvent(JsonConvert.DeserializeObject<EventMessage>(json)); break;
                 case "guestEvent": OnGuestEvent(JsonConvert.DeserializeObject<GuestEventMessage>(json)); break;
                 case "queued": OnQueued(JsonConvert.DeserializeObject<QueuedMessage>(json)); break;
@@ -787,7 +790,7 @@ namespace HelloServer
                 }
 
                 SnapshotMessage = snapshot;
-                await SendAsync(snapshot);
+                await SendAsync(DeflateSnapshot(snapshot));
             }
             else
             {
@@ -840,6 +843,28 @@ namespace HelloServer
             {
                 // 보내는 순간 끊겼다. 듣는 쪽 루프가 알아서 빠져나온다.
             }
+        }
+
+        // 스냅샷은 전송량 대부분을 차지해서 Deflate로 줄여 보낸다. WebGL·PC 빌드 모두 같은 방법이다.
+        // 압축 결과는 바이트라 base64 글자로 담아 다른 메시지처럼 텍스트로 보낸다.
+        public static DeflatedSnapshotMessage DeflateSnapshot(SnapshotMessage snapshot)
+        {
+            byte[] json = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(snapshot, sendSettings));
+            using var compressed = new MemoryStream();
+            using (var deflate = new DeflateStream(compressed, System.IO.Compression.CompressionLevel.Optimal))
+            {
+                deflate.Write(json, 0, json.Length);
+            }
+            return new DeflatedSnapshotMessage { Deflated = Convert.ToBase64String(compressed.ToArray()) };
+        }
+
+        public static SnapshotMessage InflateSnapshot(string json)
+        {
+            string deflated = JsonConvert.DeserializeObject<DeflatedSnapshotMessage>(json).Deflated;
+            using var compressed = new MemoryStream(Convert.FromBase64String(deflated));
+            using var deflate = new DeflateStream(compressed, CompressionMode.Decompress);
+            using var reader = new StreamReader(deflate, Encoding.UTF8);
+            return JsonConvert.DeserializeObject<SnapshotMessage>(reader.ReadToEnd());
         }
 
         #endregion

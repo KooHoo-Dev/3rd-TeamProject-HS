@@ -464,7 +464,7 @@ namespace WeGotOne.Tests
                 ActivePlayerCount = 2,
                 IsDay = true,
             };
-            lastSnapshotSend = peer.SendAsync(snapshot);
+            lastSnapshotSend = peer.SendAsync(RoomClient.DeflateSnapshot(snapshot));
         }
 
         private Task SendHostEvent(string kind, string playerId = null)
@@ -539,7 +539,7 @@ namespace WeGotOne.Tests
             string json = peer.LastOfType("snapshot");
             if (json == null) return null;
 
-            foreach (FishState fish in JsonConvert.DeserializeObject<SnapshotMessage>(json).Fishes)
+            foreach (FishState fish in RoomClient.InflateSnapshot(json).Fishes)
             {
                 if (fish.WorldItemId == worldItemId)
                     return fish.CurrentState;
