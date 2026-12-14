@@ -40,6 +40,8 @@ namespace WeGotOne
         [SerializeField] private SpriteRenderer spriteRenderer;
         
         private int waterLayer;
+        // 안전 구역(스태미나 회복 트리거)은 물체가 아니므로 잡지 않는다.
+        private int safeAreaLayer;
         
         // 본인 신체 못잡게 하기 위한 용도
         public PlayerRoot owner;
@@ -64,6 +66,7 @@ namespace WeGotOne
             
             targets = new List<Collider2D>();
             waterLayer = LayerMask.NameToLayer("Water");
+            safeAreaLayer = LayerMask.NameToLayer("SafeArea");
         }
         
         private void OnDisable()
@@ -81,7 +84,7 @@ namespace WeGotOne
                 return;
 
             // private int waterLayer = LayerMask.NameToLayer("Water"); 이거 넣으면 4가 맞는데 안돌아가서 일단 일케하고 미뤄둠
-            if (other.gameObject.layer == waterLayer)
+            if (other.gameObject.layer == waterLayer || other.gameObject.layer == safeAreaLayer)
                 return;
             
             targets.Add(other);
