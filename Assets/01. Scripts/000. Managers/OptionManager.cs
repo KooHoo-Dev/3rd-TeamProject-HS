@@ -11,6 +11,8 @@ namespace WeGotOne
         [SerializeField] private GameObject optionCanvas;
         [SerializeField] private GameObject mainButton;
         [SerializeField] private GameObject respawnButton;
+        // 웹(WebGL)에서는 Application.Quit이 탭을 닫지 못하고 게임만 멈춰 프리징처럼 보여서 숨긴다.
+        [SerializeField] private GameObject quitButton;
         
         public float BgmVolume { get; private set; }
         public float SfxVolume { get; private set; }
@@ -29,6 +31,10 @@ namespace WeGotOne
 
             CurrentWidth = Screen.width;
             CurrentHeight = Screen.height;
+
+#if UNITY_WEBGL && !UNITY_EDITOR
+            quitButton.SetActive(false);
+#endif
         }
 
         private void Update()

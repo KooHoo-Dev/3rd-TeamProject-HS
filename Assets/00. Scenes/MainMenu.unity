@@ -753,6 +753,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::WeGotWon.ButtonManager
   optionCanvas: {fileID: 600881325}
   gameCanvas: {fileID: 171323489}
+  exitButton: {fileID: 1110149113}
 --- !u!1 &265963276
 GameObject:
   m_ObjectHideFlags: 0
@@ -4937,6 +4938,7 @@ MonoBehaviour:
   optionCanvas: {fileID: 600881325}
   mainButton: {fileID: 1777287251}
   respawnButton: {fileID: 0}
+  quitButton: {fileID: 170528564}
   RespawnRequest: 0
 --- !u!114 &1931068896
 MonoBehaviour:
