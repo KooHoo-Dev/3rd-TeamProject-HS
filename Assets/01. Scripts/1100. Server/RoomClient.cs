@@ -74,6 +74,9 @@ namespace HelloServer
 
         // 화면에 그리는 일은 RoomLobby 가 한다. 여기는 선을 타는 일만 한다.
         public int RemoteCount => remotes.Count;
+
+        public Dictionary<string, PlayerController> Remotes => remotes;
+
         public PlayerController Local => localPlayer;
 
         // 이름표에 표시하는 번호와 같은 입장 순서로 조회합니다 (1부터 시작).
@@ -562,7 +565,12 @@ namespace HelloServer
 
         private void OnJoin(JoinMessage message)
         {
-            if (Spawn(message.User)) GameManager.Instance.AddPlayer();
+            if (Spawn(message.User))
+            {
+                GameManager.Instance.AddPlayer();
+                // 중간 입장자도 현재 체크포인트를 스폰 위치로 받는다. (호스트만 적용)
+                GameManager.Instance.UpdateSpawnPoint();
+            }
             UpdateUserText(true, message.User.Id);
             Debug.Log($"[방] {message.User.NickName}({message.User.Id}) 이(가) 들어왔다");
         }

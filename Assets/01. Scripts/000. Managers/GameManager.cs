@@ -70,8 +70,15 @@ namespace WeGotOne
 
         public void UpdateSpawnPoint()
         {
-            if(0 < spawnPointIndex)
-                RoomClient.Instance.LocalPlayer.Body.SetSpawnPoint(CheckPoints[spawnPointIndex-1].transform); 
+            if (CanRunLocalGameLogic == false) return;
+            if (spawnPointIndex <= 0) return;
+
+            // 리스폰은 호스트가 처리하므로 호스트가 모든 플레이어(자기 자신 포함)의 스폰 위치를 갱신한다.
+            Transform checkPoint = CheckPoints[spawnPointIndex - 1].transform;
+            foreach (PlayerController player in RoomClient.Instance.Remotes.Values)
+            {
+                player.Body.SetSpawnPoint(checkPoint);
+            }
         }
 
         private void CheckPlayerWin()
