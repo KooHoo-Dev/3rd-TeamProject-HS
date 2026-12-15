@@ -32,6 +32,7 @@ namespace WeGotOne.Fish_Interface
 
         // 물 감지 센서
         [SerializeField] private FishObstacleSensor obstacleSensor;
+        private FishCollisionHandler collisionHandler;
         public FishObstacleSensor ObstacleSensor => obstacleSensor;
 
         // 물 탈출 피드백 함수 예외값을 위한 bool값.
@@ -115,6 +116,13 @@ namespace WeGotOne.Fish_Interface
             {
                 obstacleSensor.OnMovementBlocked += HandleWaterBoundary;
             }
+            // 풀에서 재사용되므로 OnEnable에서 한 번 구독하고 OnDisable에서 해지한다.
+            // 상태(Caught/Shark)가 각자 구독하면 Exit 없이 상태가 바뀔 때 구독이 쌓여 충돌 한 번에 여러 번 깎인다.
+            collisionHandler = GetComponent<FishCollisionHandler>();
+            if (collisionHandler != null)
+            {
+                collisionHandler.OnTerrainSmashed += HandleTerrainSmashed;
+            }
 
             ResetResistance();
             StopConfusedParticle();
@@ -155,6 +163,14 @@ namespace WeGotOne.Fish_Interface
 
         private void OnDisable()
         {
+            if (obstacleSensor != null)
+            {
+                obstacleSensor.OnMovementBlocked -= HandleWaterBoundary;
+            }
+            if (collisionHandler != null)
+            {
+                collisionHandler.OnTerrainSmashed -= HandleTerrainSmashed;
+            }
             CurrentState.Exit();
         }
 
@@ -163,6 +179,18 @@ namespace WeGotOne.Fish_Interface
             if (CurrentState is FishPatrolState patrolState)
             {
                 patrolState.SetNewWaypoint(obstacleHit);
+            }
+        }
+
+        private void HandleTerrainSmashed(float impactStrength, float sfxPitch)
+        {
+            if (CurrentState is FishCaughtState caughtState)
+            {
+                caughtState.HandleTerrainSmashed(impactStrength, sfxPitch);
+            }
+            else if (CurrentState is Shark sharkState)
+            {
+                sharkState.HandleTerrainSmashed(impactStrength, sfxPitch);
             }
         }
 

@@ -7,7 +7,6 @@ namespace WeGotOne.Fish_Interface
     public class FishCaughtState : IFishState
     {
         private FishStateManager owner;
-        private FishCollisionHandler collisionHandler;
         private float collisionRatio = 0.2f;
 
         private Vector2 struggleDirection;
@@ -21,13 +20,6 @@ namespace WeGotOne.Fish_Interface
             Debug.Log($"{owner.name} : 힘겨루기 상태(Caught) 진입.");
 
             SetNewStruggleDirection();
-
-            // 충돌 이벤트 구독
-            collisionHandler = owner.GetComponent<FishCollisionHandler>();
-            if (collisionHandler != null)
-            {
-                collisionHandler.OnTerrainSmashed += HandleTerrainSmashed;
-            }
         }
 
         public void Tick()
@@ -52,11 +44,6 @@ namespace WeGotOne.Fish_Interface
             // 4. 탈진 체크
             if (owner.CurrentResistance <= 0f)
             {
-                if (collisionHandler != null)
-                {
-                    collisionHandler.OnTerrainSmashed -= HandleTerrainSmashed;
-                }
-                
                 owner.ChangeState(new FishExhaustedState());
             }
         }
@@ -68,7 +55,8 @@ namespace WeGotOne.Fish_Interface
             directionChangeTimer = Random.Range(0.5f, 1.5f);
         }
 
-        private void HandleTerrainSmashed(float impactStrength, float sfxPitch)
+        // 지형 충돌 이벤트는 FishStateManager가 구독하고 현재 상태가 Caught일 때 넘겨준다.
+        public void HandleTerrainSmashed(float impactStrength, float sfxPitch)
         {
             if (owner == null) return;
 
@@ -80,10 +68,6 @@ namespace WeGotOne.Fish_Interface
         
         public void Exit()
         {   
-            if (collisionHandler != null)
-            {
-                collisionHandler.OnTerrainSmashed -= HandleTerrainSmashed;
-            }
             if (owner != null && owner.FishMovement != null)
             {
                 owner.FishMovement.StopMove();

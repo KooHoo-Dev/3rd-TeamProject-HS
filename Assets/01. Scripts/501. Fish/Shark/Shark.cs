@@ -14,7 +14,6 @@ namespace WeGotOne.Fish_Interface
         }
 
         private FishStateManager owner;
-        private FishCollisionHandler collisionHandler;
         private Collider2D target;
         private FishStateManager fish;
         private PlayerController player;
@@ -33,8 +32,6 @@ namespace WeGotOne.Fish_Interface
         public void Enter(FishStateManager owner)
         {
             this.owner = owner;
-            
-            collisionHandler = owner.GetComponent<FishCollisionHandler>();
 
             if (target.TryGetComponent(out FishStateManager fish) == true)
             {
@@ -47,11 +44,6 @@ namespace WeGotOne.Fish_Interface
             
             player = target.GetComponentInParent<PlayerController>();
             rushDirection = target.transform.position - owner.transform.position;
-
-            if (collisionHandler != null)
-            {
-                collisionHandler.OnTerrainSmashed += HandleTerrainSmashed;
-            }
         }
 
         public void Tick()
@@ -62,11 +54,6 @@ namespace WeGotOne.Fish_Interface
             { 
                 if (owner.CanEat(fish) == true)
                 {
-                    if (collisionHandler != null)
-                    {
-                        collisionHandler.OnTerrainSmashed -= HandleTerrainSmashed;
-                    }
-                    
                     owner.ChangeState(new FishBaitState());
                 }
             }
@@ -85,7 +72,8 @@ namespace WeGotOne.Fish_Interface
             }
         }
 
-        private void HandleTerrainSmashed(float impactStrength, float sfxPitch)
+        // 지형 충돌 이벤트는 FishStateManager가 구독하고 현재 상태가 Shark일 때 넘겨준다.
+        public void HandleTerrainSmashed(float impactStrength, float sfxPitch)
         {
             if (owner == null) return;
             
@@ -99,10 +87,6 @@ namespace WeGotOne.Fish_Interface
         
         public void Exit()
         {   
-            if (collisionHandler != null)
-            {
-                collisionHandler.OnTerrainSmashed -= HandleTerrainSmashed;
-            }
             if (owner != null && owner.FishMovement != null)
             {
                 owner.FishMovement.StopMove();
